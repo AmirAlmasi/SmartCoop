@@ -8,4 +8,4 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(SQLiteCpp REQUIRED)
 
 add_executable(smart_coop main.cpp)
-target_link_libraries(smart_coop PRIVATE SQLiteCpp)
+target_link_libraries(smart_coop PRIVATE SQLiteCpp lgpio)
