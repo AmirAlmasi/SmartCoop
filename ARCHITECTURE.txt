@@ -1,0 +1,104 @@
+SmartCoop - architecture, decisions, concerns
+=============================================
+
+Purpose
+-------
+C++20 app for a Raspberry Pi (host "group11"). It drives an LED through lgpio and
+records values in a SQLite file that is periodically sent to a server and then
+deleted, so the app starts again with a new, empty database.
+
+Layout
+------
+CMakeLists.txt           top level, adds app/ and unit_test/
+app/header, app/src      production code
+  Interfaces (i_*.hpp):  ILgpio, IGpioHandler, IFileSender, IDatabaseHandler
+  main.cpp               lightweight: Factory::createSmartCoop()->run(), prints exceptions
+  factory.*              Factory: composition root. Creates the REAL objects and passes them
+                         to constructors. Config constants (LED_PIN, UPLOAD_INTERVAL 5 s,
+                         DATABASE_PATH) are at the top of factory.cpp.
+  smart_coop.*           SmartCoop(IGpioHandler, IDatabaseHandler, interval). run() loops
+                         step(now) every 1 s; step() toggles the LED, buffers a value, reaps a
+                         finished upload and calls handOff() when the interval elapsed.
+  database_handler.*     DatabaseHandler(path, IFileSender): buffer + batch write + rename +
+                         send + delete. Owns the whole file life cycle.
+  file_sender.*          FileSender: STUB, upload not implemented (returns true)
+  gpio_handler.*         GpioHandler(ILgpio, pin): claims pin as output, LED off on exit
+  real_lgpio.*           RealLgpio: thin wrapper over the lgpio C API
+  test.*                 trivial sum() used by the first unit test
+CMake targets: smart_coop_core (no hardware deps), smart_coop_platform (real_lgpio + factory,
+links lgpio), smart_coop executable.
+unit_test/               GoogleTest/GoogleMock, executable "coop_unit_tests"
+  mocks/                 gmock mocks of the interfaces (MockLgpio, MockGpioHandler,
+                         MockDatabaseHandler, MockFileSender)
+
+Rule: everything except main() is a class (even stateless ones).
+Dependencies are one-way: SmartCoop -> IDatabaseHandler -> IFileSender, SmartCoop -> IGpioHandler
+-> ILgpio. There is no circular dependency (the former DatabaseUploader, which needed the
+handler to get the file, was removed; the sender only receives a file path).
+
+Dependency injection
+--------------------
+- Production: main -> Factory::createSmartCoop() builds the whole graph with real objects
+  (objects do not call the factory themselves).
+- Unit tests: the object under test is REAL, all its dependencies are mocks created with
+  StrictMock/NiceMock and moved into the constructor as std::unique_ptr (keep a raw pointer
+  to set expectations). Tests link only smart_coop_core: no lgpio, no factory.
+- No ISmartCoop interface (nothing depends on it).
+
+Database flow
+-------------
+- Database file: smartcoop_database.db (relative to the working directory).
+  Table: test (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, value INTEGER,
+  recorded_at_ms INTEGER), append-only (plain INSERT). Old schemas are not migrated.
+- setValue() only appends {name,value,recorded_at_ms} to a std::vector (reserve 500 in the
+  constructor and after every hand-off). No disk I/O.
+- handOff(): under a mutex, moves the vector out and creates a new one, then starts a one-off
+  std::async task that
+    1. write(): open/create db+table, insert the batch in one transaction, close (fileMutex_);
+    2. takeDatabase() (private): under fileMutex_, rename to
+       smartcoop_database_<YYYYMMDD_HHMMSS_mmm UTC>.db (_N on collision), release the mutex;
+       the next write creates a fresh smartcoop_database.db;
+    3. sender.send(file); the file is removed only if send() returned true. If send() throws
+       the file is kept and the exception reaches the future.
+  Returns an invalid future if nothing is buffered.
+- SmartCoop keeps ONE in-flight future, logs failures from future.get() and carries on.
+- SQLite stays in the default journal mode (no WAL): single self-contained file. Busy timeout 5 s.
+
+Testing approach
+----------------
+- GpioHandler: StrictMock<MockLgpio>. SmartCoop: mock gpio + db, driven by step(now) with
+  explicit time points (no sleeping).
+- DatabaseHandler: REAL SQLiteCpp and real temp files, MockFileSender (NiceMock) as the only
+  mock; the default action records the file content at send time (the handler deletes it
+  right after). Scenarios: buffer only, write + send + delete, timestamped name, file kept on
+  failed send / throwing send, order with repeated names, recorded_at_ms, empty hand-off,
+  new db after hand-off, usable during a slow upload, values during a hand-off go to the next
+  batch, 4x500 concurrent writes lose nothing, write errors via future, external lock,
+  same-millisecond rename collisions.
+- Not tested (need hardware): Factory, RealLgpio, SmartCoop::run().
+
+Build / run (on the Pi, ~/SmartCoop)
+------------------------------------
+  mkdir -p build && cd build && cmake .. && make
+  ./app/smart_coop                    (needs GPIO17 free)
+  ./unit_test/coop_unit_tests         (about 5 s: one test waits for the SQLite busy timeout)
+Dependencies (apt): libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev.
+
+Concerns and trade-offs
+-----------------------
+1. Buffered data is lost on crash/power loss; a batch whose write fails is dropped.
+2. A failed send leaves the timestamped file; nothing retries it yet.
+3. The table is append-only and grows with every setValue(); recorded_at_ms is the
+   setValue() time.
+4. Overlapping hand-offs could reorder writes; SmartCoop runs one at a time.
+5. The async task captures 'this': the handler must outlive the future (SmartCoop declares
+   the future last so it is joined first).
+6. The database path is relative to the working directory; use an absolute path as a service.
+7. Interval, reserve (500) and names are constants; a config object is planned.
+8. The lock-timeout test takes ~5 s.
+9. DatabaseHandler now does writing, renaming and sending/removal (more responsibilities, but
+   no cycle and a simple interface). Factory and RealLgpio are untested (hardware).
+
+Status
+------
+Upload (FileSender::send) is not implemented. Nothing is committed to git yet.
