@@ -1,0 +1,15 @@
+find_package(GTest REQUIRED)
+
+enable_testing()
+
+# Links only the hardware-free production code (no lgpio, no factory): every
+# dependency of the object under test is a mock injected through its constructor.
+add_executable(coop_unit_tests
+  sum_test.cpp
+  gpio_handler_test.cpp
+  database_handler_test.cpp
+  smart_coop_test.cpp
+  ../app/src/test.cpp)
+target_include_directories(coop_unit_tests PRIVATE mocks)
+target_link_libraries(coop_unit_tests PRIVATE smart_coop_core GTest::gmock_main)
+add_test(NAME unit_tests COMMAND coop_unit_tests)

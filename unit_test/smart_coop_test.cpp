@@ -1,0 +1,144 @@
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <deque>
+#include <functional>
+#include <future>
+#include <memory>
+#include <stdexcept>
+
+#include "mock_database_handler.hpp"
+#include "mock_gpio_handler.hpp"
+#include "smart_coop.hpp"
+
+using namespace std::chrono_literals;
+using ::testing::_;
+using ::testing::AnyNumber;
+using ::testing::HasSubstr;
+using ::testing::InSequence;
+using ::testing::StrictMock;
+
+class SmartCoopTest : public ::testing::Test {
+ protected:
+  SmartCoopTest() {
+    auto gpio = std::make_unique<StrictMock<MockGpioHandler>>();
+    auto db = std::make_unique<StrictMock<MockDatabaseHandler>>();
+    gpio_ = gpio.get();
+    db_ = db.get();
+    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), 5s);
+  }
+
+  void allowLedActivity() {
+    EXPECT_CALL(*gpio_, setLed(_)).Times(AnyNumber());
+    EXPECT_CALL(*db_, setValue("led", _)).Times(AnyNumber());
+  }
+
+  // Every handOff() call is counted and answered by 'makeFuture(callIndex)'.
+  void handOffReturns(std::function<std::future<void>(int)> makeFuture) {
+    EXPECT_CALL(*db_, handOff())
+        .WillRepeatedly([this, makeFuture]() { return makeFuture(handOffCalls_++); });
+  }
+
+  std::future<void> pendingFuture() {
+    promises_.emplace_back();
+    return promises_.back().get_future();
+  }
+
+  const SmartCoop::Clock::time_point t0 = SmartCoop::Clock::now();
+  int handOffCalls_ = 0;
+  std::deque<std::promise<void>> promises_;  // outlives coop_ (declared before it)
+  StrictMock<MockGpioHandler>* gpio_;
+  StrictMock<MockDatabaseHandler>* db_;
+  std::unique_ptr<SmartCoop> coop_;
+};
+
+TEST_F(SmartCoopTest, EveryStepTogglesTheLedAndBuffersItsState) {
+  InSequence seq;
+  EXPECT_CALL(*gpio_, setLed(true));
+  EXPECT_CALL(*db_, setValue("led", 1));
+  EXPECT_CALL(*gpio_, setLed(false));
+  EXPECT_CALL(*db_, setValue("led", 0));
+  EXPECT_CALL(*gpio_, setLed(true));
+  EXPECT_CALL(*db_, setValue("led", 1));
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+  coop_->step(t0 + 2s);  // handOff() is not expected yet: StrictMock fails if it is called
+}
+
+TEST_F(SmartCoopTest, HandsOffTheBufferOnlyOnceTheIntervalHasPassed) {
+  allowLedActivity();
+  handOffReturns([this](int) { return pendingFuture(); });
+
+  coop_->step(t0);
+  coop_->step(t0 + 4s);
+  EXPECT_EQ(handOffCalls_, 0);
+
+  coop_->step(t0 + 5s);
+  EXPECT_EQ(handOffCalls_, 1);
+}
+
+TEST_F(SmartCoopTest, DoesNotStartAnotherHandOffWhileTheLastOneIsStillRunning) {
+  allowLedActivity();
+  handOffReturns([this](int) { return pendingFuture(); });
+
+  coop_->step(t0);
+  coop_->step(t0 + 5s);
+  coop_->step(t0 + 10s);  // interval has passed again but the first upload is not finished
+  EXPECT_EQ(handOffCalls_, 1);
+
+  promises_[0].set_value();
+  coop_->step(t0 + 11s);
+  EXPECT_EQ(handOffCalls_, 2);
+}
+
+TEST_F(SmartCoopTest, MeasuresTheIntervalFromTheLastHandOff) {
+  allowLedActivity();
+  handOffReturns([this](int) {
+    auto f = pendingFuture();
+    promises_.back().set_value();
+    return f;
+  });
+
+  coop_->step(t0);
+  coop_->step(t0 + 7s);  // late step: hand-off at 7 s
+  EXPECT_EQ(handOffCalls_, 1);
+  coop_->step(t0 + 11s);  // only 4 s since the last one
+  EXPECT_EQ(handOffCalls_, 1);
+  coop_->step(t0 + 12s);
+  EXPECT_EQ(handOffCalls_, 2);
+}
+
+TEST_F(SmartCoopTest, ReportsAFailedUploadAndKeepsRunning) {
+  allowLedActivity();
+  handOffReturns([this](int call) {
+    auto f = pendingFuture();
+    if (call == 0) promises_.back().set_exception(std::make_exception_ptr(std::runtime_error("disk full")));
+    return f;
+  });
+
+  coop_->step(t0);
+  coop_->step(t0 + 5s);
+  ::testing::internal::CaptureStderr();
+  EXPECT_NO_THROW(coop_->step(t0 + 6s));
+  const std::string err = ::testing::internal::GetCapturedStderr();
+  EXPECT_THAT(err, HasSubstr("Database upload failed"));
+  EXPECT_THAT(err, HasSubstr("disk full"));
+
+  coop_->step(t0 + 10s);
+  EXPECT_EQ(handOffCalls_, 2);  // loop carried on and handed off again
+}
+
+TEST_F(SmartCoopTest, AnEmptyHandOffDoesNotMakeTheLoopHandOffOnEveryStep) {
+  allowLedActivity();
+  handOffReturns([](int) { return std::future<void>{}; });  // nothing was buffered
+
+  coop_->step(t0);
+  coop_->step(t0 + 5s);
+  coop_->step(t0 + 6s);
+  coop_->step(t0 + 9s);
+  EXPECT_EQ(handOffCalls_, 1);
+  coop_->step(t0 + 10s);
+  EXPECT_EQ(handOffCalls_, 2);
+}
