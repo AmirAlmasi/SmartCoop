@@ -1,0 +1,15 @@
+#pragma once
+
+#include <chrono>
+#include <optional>
+
+class IClimateController {
+ public:
+  using Clock = std::chrono::steady_clock;
+
+  virtual ~IClimateController() = default;
+
+  // Reads the temperature and switches the heater/fan as needed. Returns the temperature
+  // in degrees Celsius, or nothing if the sensor could not be read.
+  virtual std::optional<double> step(Clock::time_point now) = 0;
+};

@@ -3,15 +3,18 @@ find_package(Threads REQUIRED)
 
 # Everything that does not need the hardware library: unit tests link this.
 add_library(smart_coop_core STATIC
+  src/climate_controller.cpp
   src/database_handler.cpp
   src/file_sender.cpp
   src/gpio_handler.cpp
+  src/relay.cpp
   src/smart_coop.cpp)
 target_include_directories(smart_coop_core PUBLIC header)
 target_link_libraries(smart_coop_core PUBLIC SQLiteCpp Threads::Threads)
 
-# Production only: the real lgpio wrapper and the factory that wires the real objects.
+# Production only: the real hardware classes and the factory that wires the real objects.
 add_library(smart_coop_platform STATIC
+  src/dht11_sensor.cpp
   src/real_lgpio.cpp
   src/factory.cpp)
 target_link_libraries(smart_coop_platform PUBLIC smart_coop_core lgpio)

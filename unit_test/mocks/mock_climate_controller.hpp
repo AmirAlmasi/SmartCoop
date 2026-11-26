@@ -1,0 +1,10 @@
+#pragma once
+
+#include <gmock/gmock.h>
+
+#include "i_climate_controller.hpp"
+
+class MockClimateController : public IClimateController {
+ public:
+  MOCK_METHOD(std::optional<double>, step, (Clock::time_point now), (override));
+};

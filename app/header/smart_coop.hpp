@@ -1,10 +1,12 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <memory>
 #include <optional>
 
+#include "i_climate_controller.hpp"
 #include "i_database_handler.hpp"
 #include "i_gpio_handler.hpp"
 
@@ -13,16 +15,19 @@ class SmartCoop {
   using Clock = std::chrono::steady_clock;
 
   SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
-            std::chrono::seconds uploadInterval);
+            std::unique_ptr<IClimateController> climate, std::chrono::seconds uploadInterval);
 
   // One iteration of the loop; 'now' is passed in so the timing can be tested.
   void step(Clock::time_point now);
 
-  void run();
+  // Loops until 'keepRunning' becomes false (set from a signal handler), so that the
+  // destructors can switch the LED, heater and fan off.
+  void run(const std::atomic<bool>& keepRunning);
 
  private:
   std::unique_ptr<IGpioHandler> gpio_;
   std::unique_ptr<IDatabaseHandler> db_;
+  std::unique_ptr<IClimateController> climate_;
   std::chrono::seconds uploadInterval_;
   bool ledOn_ = false;
   std::optional<Clock::time_point> lastHandOff_;

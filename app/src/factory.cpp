@@ -2,14 +2,21 @@
 
 #include <chrono>
 
+#include "climate_controller.hpp"
 #include "database_handler.hpp"
+#include "dht11_sensor.hpp"
 #include "file_sender.hpp"
 #include "gpio_handler.hpp"
 #include "real_lgpio.hpp"
+#include "relay.hpp"
 
 namespace {
 // Configuration for now; a config object will replace these later.
-constexpr int LED_PIN = 17;  // BCM17, physical pin 11
+constexpr int LED_PIN = 17;     // BCM17
+constexpr int FAN_PIN = 18;     // BCM18, relay IN1
+constexpr int HEATER_PIN = 23;  // BCM23, relay IN2
+constexpr int DHT11_PIN = 4;    // BCM4
+constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seconds{5}};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{5};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
 }  // namespace
@@ -20,13 +27,26 @@ std::unique_ptr<IGpioHandler> Factory::createGpioHandler() {
   return std::make_unique<GpioHandler>(createLgpio(), LED_PIN);
 }
 
-std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(); }
+std::unique_ptr<IRelay> Factory::createRelay(int pin) {
+  return std::make_unique<Relay>(createLgpio(), pin);
+}
 
+std::unique_ptr<ITemperatureSensor> Factory::createTemperatureSensor() {
+  return std::make_unique<Dht11Sensor>(DHT11_PIN);
+}
+
+std::unique_ptr<IClimateController> Factory::createClimateController() {
+  return std::make_unique<ClimateController>(createTemperatureSensor(), createRelay(HEATER_PIN),
+                                             createRelay(FAN_PIN), CLIMATE_LIMITS);
+}
+
+std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(); }
 
 std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
   return std::make_unique<DatabaseHandler>(DATABASE_PATH, createFileSender());
 }
 
 std::unique_ptr<SmartCoop> Factory::createSmartCoop() {
-  return std::make_unique<SmartCoop>(createGpioHandler(), createDatabaseHandler(), UPLOAD_INTERVAL);
+  return std::make_unique<SmartCoop>(createGpioHandler(), createDatabaseHandler(),
+                                     createClimateController(), UPLOAD_INTERVAL);
 }

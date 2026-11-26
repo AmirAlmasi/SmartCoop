@@ -11,17 +11,21 @@ Layout
 ------
 CMakeLists.txt           top level, adds app/ and unit_test/
 app/header, app/src      production code
-  Interfaces (i_*.hpp):  ILgpio, IGpioHandler, IFileSender, IDatabaseHandler
+  Interfaces (i_*.hpp):  ILgpio, IGpioHandler, IFileSender, IDatabaseHandler, ITemperatureSensor,
+                         IRelay, IClimateController
   main.cpp               lightweight: Factory::createSmartCoop()->run(), prints exceptions
   factory.*              Factory: composition root. Creates the REAL objects and passes them
                          to constructors. Config constants (LED_PIN, UPLOAD_INTERVAL 5 s,
                          DATABASE_PATH) are at the top of factory.cpp.
-  smart_coop.*           SmartCoop(IGpioHandler, IDatabaseHandler, interval). run() loops
-                         step(now) every 1 s; step() toggles the LED, buffers a value, reaps a
+  smart_coop.*           SmartCoop(IGpioHandler, IDatabaseHandler, IClimateController, interval). run(keepRunning) loops
+                         step(now) every 1 s until SIGINT/SIGTERM; step() toggles the LED, buffers a value, reaps a
                          finished upload and calls handOff() when the interval elapsed.
   database_handler.*     DatabaseHandler(path, IFileSender): buffer + batch write + rename +
                          send + delete. Owns the whole file life cycle.
   file_sender.*          FileSender: STUB, upload not implemented (returns true)
+  climate_controller.*   ClimateController(ITemperatureSensor, heater IRelay, fan IRelay, limits)
+  relay.*                Relay(ILgpio, pin, activeHigh): starts OFF, OFF again on destruction
+  dht11_sensor.*         Dht11Sensor (platform only, needs hardware): DHT11 read with lgpio
   gpio_handler.*         GpioHandler(ILgpio, pin): claims pin as output, LED off on exit
   real_lgpio.*           RealLgpio: thin wrapper over the lgpio C API
   test.*                 trivial sum() used by the first unit test
@@ -32,7 +36,8 @@ unit_test/               GoogleTest/GoogleMock, executable "coop_unit_tests"
                          MockDatabaseHandler, MockFileSender)
 
 Rule: everything except main() is a class (even stateless ones).
-Dependencies are one-way: SmartCoop -> IDatabaseHandler -> IFileSender, SmartCoop -> IGpioHandler
+Dependencies are one-way: SmartCoop -> IClimateController -> ITemperatureSensor + 2x IRelay -> ILgpio,
+SmartCoop -> IDatabaseHandler -> IFileSender, SmartCoop -> IGpioHandler
 -> ILgpio. There is no circular dependency (the former DatabaseUploader, which needed the
 handler to get the file, was removed; the sender only receives a file path).
 
@@ -98,6 +103,24 @@ Concerns and trade-offs
 8. The lock-timeout test takes ~5 s.
 9. DatabaseHandler now does writing, renaming and sending/removal (more responsibilities, but
    no cycle and a simple interface). Factory and RealLgpio are untested (hardware).
+
+Climate control (ClimateController, called by SmartCoop::step every 1 s)
+------------------------------------------------------------------------
+- Limits in factory.cpp: 24.0-25.0 C, run time 5 s. Pins: DHT11 GPIO4, fan relay IN1 GPIO18,
+  heater relay IN2 GPIO23 (active high), LED GPIO17.
+- Every step reads the temperature. < 24: heater on for 5 s; > 25: fan on for 5 s. At the
+  deadline a device that is still needed keeps running (no switching), otherwise it is switched
+  off. In range (24..25) a running device still finishes its 5 s.
+- Heater and fan are never on together: on overshoot the running device is switched off first.
+- Failed read: nothing is started; a running device still stops at its deadline (bounded run).
+- SmartCoop buffers temperature_x10 (tenths of a degree, the db value is an int) per step.
+- Dht11Sensor touches the hardware at most every 2 s (faster reads mostly fail) and returns the
+  last good value for up to 10 s; after that reads fail. Retrying every 100 ms or reading every
+  1 s gave about 20-35 % success on this Pi, 2 s spacing gives reliable readings.
+- SIGINT/SIGTERM stop the loop so the destructors switch the LED, heater and fan off.
+- Tests: ClimateController (mock sensor + 2 mock relays, explicit time points), Relay (MockLgpio,
+  incl. low-trigger), SmartCoop (mock climate). Dht11Sensor and Factory are untested (hardware).
+- tools/: dht11_read, fan_test, heater_test are standalone hardware checks built by CMake.
 
 Status
 ------
