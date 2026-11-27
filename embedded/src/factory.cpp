@@ -25,7 +25,7 @@ constexpr std::chrono::seconds LIGHT_INTERVAL{5};
 constexpr std::chrono::seconds METRICS_INTERVAL{5};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{10};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
-constexpr const char* HTTP_UPLOAD_URL = "http://127.0.0.1:8000/upload";
+constexpr const char* HTTP_UPLOAD_URL = "http://100.124.168.40:8000/upload";
 
 // MQTT contract shared with server/server.py.
 constexpr const char* MQTT_URI = "tcp://127.0.0.1:1883";
