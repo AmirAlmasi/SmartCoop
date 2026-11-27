@@ -129,17 +129,30 @@ void SmartCoop::flushDatabase() noexcept {
 }
 
 void SmartCoop::shutdown() noexcept {
+  bool ledOff = false;
+  bool climateOff = false;
   try {
     gpio_->setLed(false);
     ledOn_ = false;
+    ledOff = true;
     std::cout << "LED OFF" << std::endl;
   } catch (const std::exception& e) {
     std::cerr << "LED switch-off failed: " << e.what() << std::endl;
   }
   try {
     climate_->shutdown();
+    climateOff = true;
   } catch (const std::exception& e) {
     std::cerr << "Climate shutdown failed: " << e.what() << std::endl;
+  }
+  try {
+    if (climateOff) {
+      mqtt_->publishActuatorState(Actuator::Heater, false);
+      mqtt_->publishActuatorState(Actuator::Fan, false);
+    }
+    if (ledOff) mqtt_->publishActuatorState(Actuator::Light, false);
+  } catch (const std::exception& e) {
+    std::cerr << "Final MQTT state publish failed: " << e.what() << std::endl;
   }
   try {
     recordSwitches();
