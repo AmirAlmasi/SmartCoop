@@ -3,7 +3,7 @@
 #include <chrono>
 #include <optional>
 
-enum class Actuator { Heater, Fan };
+#include "actuator.hpp"
 
 class IClimateController {
  public:
@@ -14,6 +14,9 @@ class IClimateController {
   // Reads the temperature and switches the heater/fan as needed. Returns the temperature
   // in degrees Celsius, or nothing if the sensor could not be read.
   virtual std::optional<double> step(Clock::time_point now) = 0;
+
+  // Whether the device is currently switched on (always false for Actuator::Light).
+  virtual bool isOn(Actuator actuator) const = 0;
 
   // Manual control. ON keeps the device running until an OFF command (automatic control
   // leaves it alone); the other device is switched off first. OFF stops the device and

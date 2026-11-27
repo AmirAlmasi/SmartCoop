@@ -29,6 +29,8 @@ class SmartCoop {
   void run(const std::atomic<bool>& keepRunning);
 
  private:
+  void apply(const ActuatorCommand& command, Clock::time_point now);
+
   // Explicitly switches the LED, heater and fan off; called when run() ends.
   void shutdown() noexcept;
 

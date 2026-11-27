@@ -24,6 +24,7 @@ class ClimateController : public IClimateController {
 
   std::optional<double> step(Clock::time_point now) override;
   void command(Actuator actuator, bool on, Clock::time_point now) override;
+  bool isOn(Actuator actuator) const override;
   void shutdown() override;
 
  private:

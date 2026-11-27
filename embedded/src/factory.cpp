@@ -27,9 +27,13 @@ constexpr const char* DATABASE_PATH = "smartcoop_database.db";
 // Placeholder MQTT settings until the real topics are defined.
 constexpr const char* MQTT_URI = "tcp://127.0.0.1:1883";
 constexpr const char* MQTT_CLIENT_ID = "smartcoop-embedded";
-const MqttGateway::Topics MQTT_TOPICS{"smartcoop/sensors/temperature", "smartcoop/sensors/light",
+const MqttGateway::Topics MQTT_TOPICS{"smartcoop/sensors/temperature", "smartcoop/sensors/lux",
                                       "smartcoop/actuators/heater/set",
-                                      "smartcoop/actuators/fan/set"};
+                                      "smartcoop/actuators/fan/set",
+                                      "smartcoop/actuators/light/set",
+                                      "smartcoop/actuators/heater/state",
+                                      "smartcoop/actuators/fan/state",
+                                      "smartcoop/actuators/light/state"};
 constexpr std::chrono::seconds MQTT_RECONNECT_INTERVAL{5};
 }  // namespace
 

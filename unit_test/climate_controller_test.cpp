@@ -187,3 +187,17 @@ TEST_F(ClimateControllerTest, ShutdownSwitchesAManuallyStartedDeviceOff) {
   EXPECT_CALL(*fan_, setOn(false));
   controller_->shutdown();
 }
+
+TEST_F(ClimateControllerTest, ReportsWhichDeviceIsOn) {
+  EXPECT_CALL(*heater_, setOn(true));
+  EXPECT_CALL(*heater_, setOn(false));
+  EXPECT_FALSE(controller_->isOn(Actuator::Heater));
+
+  step(0s, 20.0);
+  EXPECT_TRUE(controller_->isOn(Actuator::Heater));
+  EXPECT_FALSE(controller_->isOn(Actuator::Fan));
+  EXPECT_FALSE(controller_->isOn(Actuator::Light));
+
+  step(6s, 24.5);
+  EXPECT_FALSE(controller_->isOn(Actuator::Heater));
+}

@@ -16,9 +16,13 @@ class MqttGateway : public IMqttGateway {
  public:
   struct Topics {
     std::string temperature;
-    std::string light;
+    std::string lux;
     std::string heaterSet;
     std::string fanSet;
+    std::string lightSet;
+    std::string heaterState;
+    std::string fanState;
+    std::string lightState;
   };
 
   MqttGateway(std::unique_ptr<IMqttClient> client, Topics topics,
@@ -27,7 +31,8 @@ class MqttGateway : public IMqttGateway {
 
   std::vector<ActuatorCommand> step(Clock::time_point now) override;
   void publishTemperature(double celsius) override;
-  void publishLight(double lux) override;
+  void publishLux(double lux) override;
+  void publishActuatorState(Actuator actuator, bool on) override;
 
  private:
   void onMessage(const std::string& topic, const std::string& payload);

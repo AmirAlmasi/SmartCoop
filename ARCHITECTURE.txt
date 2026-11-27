@@ -18,7 +18,7 @@ embedded/header, embedded/srcproduction code
                          to constructors. Config constants (LED_PIN, UPLOAD_INTERVAL 5 s,
                          DATABASE_PATH) are at the top of factory.cpp.
   smart_coop.*           SmartCoop(IGpioHandler, IDatabaseHandler, IClimateController, interval). run(keepRunning) loops
-                         step(now) every 1 s until SIGINT/SIGTERM; step() toggles the LED, buffers a value, reaps a
+                         step(now) every 1 s until SIGINT/SIGTERM; step() applies MQTT commands, buffers a value, reaps a
                          finished upload and calls handOff() when the interval elapsed.
   database_handler.*     DatabaseHandler(path, IFileSender): buffer + batch write + rename +
                          send + delete. Owns the whole file life cycle.
@@ -138,12 +138,18 @@ IMqttGateway / MqttGateway     the coop's side: connects (retry every 5 s), subs
                                gateway->step(now) first and applies the returned commands.
 Topics (placeholders, set in factory.cpp, MQTT_TOPICS):
   smartcoop/sensors/temperature       published on every successful temperature read, e.g. "24.3"
-  smartcoop/sensors/light             published every light read (LIGHT_INTERVAL), e.g. "10.8"
+  smartcoop/sensors/lux               published every light read (LIGHT_INTERVAL), e.g. "10.8"
   smartcoop/actuators/heater/set      subscribe: payload "ON" / "OFF" (anything else is ignored)
   smartcoop/actuators/fan/set         subscribe: payload "ON" / "OFF"
+  smartcoop/actuators/light/set       subscribe: payload "ON" / "OFF" (the status LED is the coop light)
+  smartcoop/actuators/heater/state    published every step: "ON" / "OFF"
+  smartcoop/actuators/fan/state       published every step: "ON" / "OFF"
+  smartcoop/actuators/light/state     published every step: "ON" / "OFF"
 Manual control (IClimateController::command): ON keeps the device on until an OFF command and
 switches the other device off first; automatic control ignores a manually started device. OFF
 stops it and hands it back to automatic control. Shutdown clears both.
 Messages arrive on Paho's thread; they are queued and only applied from the main loop.
 Broker: tcp://127.0.0.1:1883 (MQTT_URI). Needs apt packages libpaho-mqttpp-dev, libpaho-mqtt-dev, libssl-dev.
 Tool: build/tools/mqtt_echo (subscribe, publish, receive).
+The LED no longer blinks: it is an actuator (Actuator::Light) that is off until a light/set
+command arrives; SmartCoop drives it directly, heater/fan commands go to the ClimateController.
