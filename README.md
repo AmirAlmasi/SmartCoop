@@ -1,1 +1,188 @@
 # SmartCoop
+
+A C++20 embedded control and telemetry application designed for the Raspberry Pi (host group11). SmartCoop monitors coop environmental conditions, regulates climate via heater and fan relays, indicates system heartbeat via an LED, and buffers sensor readings into local SQLite databases for periodic batch uploads.
+
+
+
+\-------------------------------------------------------------
+
+
+Features \& Hardware Setup
+---
+
+SmartCoop interacts with hardware through the lgpio C API. Default pin assignments and thresholds (configured in app/src/factory.cpp) are:
+
+|Component|GPIO Pin|Configuration / Behavior|
+|-|-|-|
+|**DHT11 Sensor**|GPIO 4|Reads temperature; hardware polled at most every 2 s (caches up to 10 s).|
+|**Fan Relay (IN1)**|GPIO 18|Active high; triggered when temperature > 25.0 C.|
+|**Heater Relay (IN2)**|GPIO 23|Active high; triggered when temperature < 24.0 C.|
+|**Status LED**|GPIO 17|Toggles every 1 s during normal operation; turns off on exit.|
+
+
+
+\-------------------------------------------------------------
+
+
+
+## Getting Started
+
+### Dependencies
+
+Install the required system libraries on your Raspberry Pi via apt:
+
+bash
+sudo apt update
+sudo apt install -y cmake build-essential libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev
+
+
+\-------------------------------------------------------------
+
+### 
+
+### Building the Project
+
+From the project root directory (`\~/SmartCoop`), create a build directory and compile using CMake:
+
+bash
+mkdir -p build \&\& cd build
+cmake ..
+make
+
+
+This generates the main application binary, the test suite, and standalone hardware verification utilities in tools/ (dht11\_read, fan\_test, heater\_test).
+
+
+
+\--------------------------------------------------------------
+
+### 
+
+### Running the Application \& Tests
+
+* **Run the main application** (requires `GPIO 17`, `4`, `18`, and `23` to be free):
+
+bash
+  ./app/smart\_coop
+
+
+* **Run the unit test suite** (takes \~5 seconds due to SQLite busy-timeout testing):
+
+bash
+  ./unit\_test/coop\_unit\_tests
+`
+
+\------------------------------------------------------------
+
+## Project Structure
+
+```text
+SmartCoop/
+├── CMakeLists.txt           # Top-level build configuration (adds app/ and unit\_test/)
+├── app/
+│   ├── header/              # Class headers \& interfaces (i\_\*.hpp)
+│   └── src/                 # Production C++20 source files
+│       ├── main.cpp         # Entry point: Factory::createSmartCoop()->run()
+│       ├── factory.\*        # Composition root \& hardware/timing constants
+│       ├── smart\_coop.\*     # Main 1-second execution loop \& signal handling
+│       ├── climate\_controller.\* # Temperature hysteresis \& relay safety logic
+│       ├── database\_handler.\*   # In-memory buffering, batch SQLite writes, rotation \& upload
+│       ├── file\_sender.\*    # Network upload handler (currently stubbed)
+│       ├── dht11\_sensor.\*   # Hardware DHT11 driver with caching
+│       ├── relay.\*          # Safe GPIO relay abstraction
+│       ├── gpio\_handler.\*   # LED pin lifecycle management
+│       └── real\_lgpio.\*     # Thin wrapper around the C lgpio library
+├── tools/                   # Standalone hardware test binaries (dht11\_read, fan\_test, heater\_test)
+└── unit\_test/               # GoogleTest / GoogleMock suite (coop\_unit\_tests)
+    └── mocks/               # GMock implementations of all core interfaces
+
+
+### CMake Targets
+
+* smart\_coop\_core: Hardware-independent business logic (linked by unit tests).
+* smart\_coop\_platform: Hardware-dependent implementations (RealLgpio, Dht11Sensor, Factory).
+* smart\_coop: Final executable combining core and platform targets.
+
+
+
+\-------------------------------------------------------------
+
+
+
+## Architecture \& Design
+
+### Dependency Injection
+
+* **Strict Class-Based Design:** Every component except `main()` is encapsulated in a class, even stateless wrappers.
+* **One-Way Dependency Graph:** Circular dependencies are strictly avoided:
+
+  * SmartCoop -> IClimateController -> ITemperatureSensor + 2x IRelay -> ILgpio
+  * SmartCoop -> IDatabaseHandler -> IFileSender
+  * SmartCoop -> IGpioHandler -> ILgpio
+* **Composition Root:** Factory::createSmartCoop() instantiates all concrete hardware objects and injects them via std::unique\_ptr. Core classes have no knowledge of the factory.
+
+
+
+\-------------------------------------------------------------
+
+### 
+
+### Climate Control Logic
+
+ClimateController is evaluated every 1 second by SmartCoop::step():
+
+1. **Temperature Band (24.0 C - 25.0 C):**
+
+   * Below 24.0 C: Heater turns on for a minimum 5-second run window.
+   * Above 25.0 C: Fan turns on for a minimum 5-second run window.
+   * Within 24.0C - 25.0 C: Any active device completes its current 5-second window before shutting off.
+   * At the 5-second deadline, if the condition persists, the active device remains on without toggling.
+2. **Mutual Exclusion \& Safety:** Heater and fan relays are never energized simultaneously. On overshoot, the active device switches off before the opposing device starts. If a sensor read fails, no new device starts, and any running device stops at its deadline.
+3. **Sensor Polling \& Caching:** Because polling the DHT11 faster than every 2 seconds yields high failure rates on the Pi, `Dht11Sensor` enforces a 2-second hardware cooldown and serves the last valid reading for up to 10 seconds before reporting a read failure.
+4. **Graceful \& Fail-Safe Shutdown:** Catching `SIGINT` or `SIGTERM` exits the loop cleanly and triggers `shutdown()`, explicitly turning off the LED, heater, and fan relays before destructors run. In the event of `SIGKILL` or power loss, Raspberry Pi GPIO pins revert to inputs with pull-downs, ensuring relays fail-safe to OFF.
+
+
+
+\-------------------------------------------------------------
+
+
+
+### Database Lifecycle \& Upload Flow
+
+DatabaseHandler manages the complete lifecycle of telemetry data without blocking the 1-second control loop:
+
+1. **Buffering:** setValue() appends `{name, value, recorded\_at\_ms} (e.g., temperature\_x10) to a pre-allocated std::vector (reserved capacity: 500) with zero disk I/O.
+2. **Hand-off:** Every UPLOAD\_INTERVAL (default 5 s), SmartCoop triggers handOff() (provided no prior upload is still in flight). Under a mutex, the active buffer is swapped out and an asynchronous `std::async` task runs:
+
+   * **Batch Write:** Opens smartcoop\_database.db (default journal mode, 5 s busy timeout), creates the append-only test table if missing, inserts all buffered rows in a single transaction, and closes the file.
+   * **Atomic Rotation:** Renames the file to smartcoop\_database\_<YYYYMMDD\_HHMMSS\_mmm UTC>.db (appending \_N on collision) so subsequent writes start a fresh database.
+   * **Upload \& Cleanup:** Passes the rotated file path to IFileSender::send(). If send() returns true, the local file is deleted. If it returns false or throws an exception, the file is preserved on disk.
+
+
+
+\-------------------------------------------------------------
+
+## 
+
+## Testing Strategy
+
+Unit tests link strictly against smart\_coop\_core, requiring no Raspberry Pi hardware or lgpio installation:
+
+* **Mocked Hardware \& Time:** SmartCoop, ClimateController, GpioHandler, and Relay are tested using StrictMock/NiceMock interfaces and deterministic, injected time points (no sleep() calls).
+* **Real SQLite Integration:** DatabaseHandler is tested against real SQLiteCpp instances and temporary files, using NiceMock<MockFileSender> to verify batch integrity, concurrent writes (4 x 500 threads), same-millisecond filename collisions, external database locks, and file retention on upload failure.
+* **Untested Components:** Factory, RealLgpio, Dht11Sensor, and SmartCoop::run() are excluded from unit tests due to direct OS/hardware dependencies and are verified via the tools/ binaries.
+
+
+
+\-------------------------------------------------------------
+
+## 
+
+## Known Trade-offs \& Current Status
+
+* **Current Status:** Core control logic, hardware drivers, local SQLite rotation, and unit tests are complete. Network upload (FileSender::send) is currently a stub returning true.
+* **Volatile Buffer:** Unflushed readings in RAM are lost if power is cut before handOff().
+* **No Retry Queue:** Failed uploads preserve the timestamped .db file on disk, but automatic retry logic is not yet implemented.
+* **Configuration:** Pin numbers, intervals, and buffer capacities are currently compile-time constants in factory.cpp (a runtime configuration object is planned).
+* **Working Directory Paths:** DATABASE\_PATH is relative to the working directory; configure an explicit working directory or absolute path when deploying as a systemd service.
+
