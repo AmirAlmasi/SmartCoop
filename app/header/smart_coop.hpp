@@ -25,6 +25,9 @@ class SmartCoop {
   void run(const std::atomic<bool>& keepRunning);
 
  private:
+  // Explicitly switches the LED, heater and fan off; called when run() ends.
+  void shutdown() noexcept;
+
   std::unique_ptr<IGpioHandler> gpio_;
   std::unique_ptr<IDatabaseHandler> db_;
   std::unique_ptr<IClimateController> climate_;

@@ -12,4 +12,7 @@ class IClimateController {
   // Reads the temperature and switches the heater/fan as needed. Returns the temperature
   // in degrees Celsius, or nothing if the sensor could not be read.
   virtual std::optional<double> step(Clock::time_point now) = 0;
+
+  // Explicitly switches the heater and the fan off (always writes the off level to both).
+  virtual void shutdown() = 0;
 };
