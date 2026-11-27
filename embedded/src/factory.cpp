@@ -8,6 +8,7 @@
 #include "dht11_sensor.hpp"
 #include "file_sender.hpp"
 #include "gpio_handler.hpp"
+#include "linux_system_metrics.hpp"
 #include "mqtt_gateway.hpp"
 #include "paho_mqtt_client.hpp"
 #include "real_lgpio.hpp"
@@ -21,6 +22,7 @@ constexpr int HEATER_PIN = 23;  // BCM23, relay IN2
 constexpr int DHT11_PIN = 4;    // BCM4
 constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seconds{5}};
 constexpr std::chrono::seconds LIGHT_INTERVAL{5};
+constexpr std::chrono::seconds METRICS_INTERVAL{5};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{5};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
 
@@ -69,8 +71,21 @@ std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
   return std::make_unique<DatabaseHandler>(DATABASE_PATH, createFileSender());
 }
 
+std::unique_ptr<ISystemMetrics> Factory::createSystemMetrics() {
+  return std::make_unique<LinuxSystemMetrics>();
+}
+
 std::unique_ptr<SmartCoop> Factory::createSmartCoop() {
-  return std::make_unique<SmartCoop>(createGpioHandler(), createDatabaseHandler(),
-                                     createClimateController(), createLightSensor(), createMqttGateway(),
-                                     LIGHT_INTERVAL, UPLOAD_INTERVAL);
+  auto db = createDatabaseHandler();
+  // The settings in force are part of every batch of data, so the readings can be interpreted.
+  db->setValue("config_temp_min_c", CLIMATE_LIMITS.minC);
+  db->setValue("config_temp_max_c", CLIMATE_LIMITS.maxC);
+  db->setValue("config_run_time_s", CLIMATE_LIMITS.runTime.count());
+  db->setValue("config_light_interval_s", LIGHT_INTERVAL.count());
+  db->setValue("config_metrics_interval_s", METRICS_INTERVAL.count());
+  db->setValue("config_upload_interval_s", UPLOAD_INTERVAL.count());
+  return std::make_unique<SmartCoop>(
+      createGpioHandler(), std::move(db), createClimateController(), createLightSensor(),
+      createMqttGateway(), createSystemMetrics(),
+      SmartCoop::Intervals{LIGHT_INTERVAL, METRICS_INTERVAL, UPLOAD_INTERVAL});
 }

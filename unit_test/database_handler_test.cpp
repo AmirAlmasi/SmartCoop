@@ -23,7 +23,7 @@
 #include "mock_file_sender.hpp"
 
 namespace fs = std::filesystem;
-using Rows = std::vector<std::pair<std::string, int>>;  // in insertion order
+using Rows = std::vector<std::pair<std::string, double>>;  // in insertion order
 using ::testing::_;
 using ::testing::NiceMock;
 
@@ -34,7 +34,7 @@ Rows readRows(const std::string& file) {
   SQLite::Database db(file);
   SQLite::Statement q(db, "SELECT name, value FROM test ORDER BY id");
   Rows rows;
-  while (q.executeStep()) rows.emplace_back(q.getColumn(0).getString(), q.getColumn(1).getInt());
+  while (q.executeStep()) rows.emplace_back(q.getColumn(0).getString(), q.getColumn(1).getDouble());
   return rows;
 }
 
