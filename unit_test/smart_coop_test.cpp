@@ -8,6 +8,7 @@
 #include <memory>
 #include <stdexcept>
 
+#include "mock_climate_controller.hpp"
 #include "mock_database_handler.hpp"
 #include "mock_gpio_handler.hpp"
 #include "smart_coop.hpp"
@@ -17,6 +18,8 @@ using ::testing::_;
 using ::testing::AnyNumber;
 using ::testing::HasSubstr;
 using ::testing::InSequence;
+using ::testing::NiceMock;
+using ::testing::Return;
 using ::testing::StrictMock;
 
 class SmartCoopTest : public ::testing::Test {
@@ -24,9 +27,11 @@ class SmartCoopTest : public ::testing::Test {
   SmartCoopTest() {
     auto gpio = std::make_unique<StrictMock<MockGpioHandler>>();
     auto db = std::make_unique<StrictMock<MockDatabaseHandler>>();
+    auto climate = std::make_unique<NiceMock<MockClimateController>>();
     gpio_ = gpio.get();
     db_ = db.get();
-    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), 5s);
+    climate_ = climate.get();
+    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), 5s);
   }
 
   void allowLedActivity() {
@@ -50,6 +55,7 @@ class SmartCoopTest : public ::testing::Test {
   std::deque<std::promise<void>> promises_;  // outlives coop_ (declared before it)
   StrictMock<MockGpioHandler>* gpio_;
   StrictMock<MockDatabaseHandler>* db_;
+  NiceMock<MockClimateController>* climate_;
   std::unique_ptr<SmartCoop> coop_;
 };
 
@@ -141,4 +147,29 @@ TEST_F(SmartCoopTest, AnEmptyHandOffDoesNotMakeTheLoopHandOffOnEveryStep) {
   EXPECT_EQ(handOffCalls_, 1);
   coop_->step(t0 + 10s);
   EXPECT_EQ(handOffCalls_, 2);
+}
+
+TEST_F(SmartCoopTest, EveryStepRunsTheClimateControlWithTheCurrentTime) {
+  allowLedActivity();
+  EXPECT_CALL(*climate_, step(t0)).Times(1);
+  EXPECT_CALL(*climate_, step(t0 + 1s)).Times(1);
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+}
+
+TEST_F(SmartCoopTest, BuffersTheTemperatureInTenthsOfADegreeWhenItWasRead) {
+  allowLedActivity();
+  EXPECT_CALL(*climate_, step(_)).WillRepeatedly(Return(24.6));
+  EXPECT_CALL(*db_, setValue("temperature_x10", 246)).Times(2);
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+}
+
+TEST_F(SmartCoopTest, BuffersNoTemperatureWhenTheSensorCouldNotBeRead) {
+  allowLedActivity();  // StrictMock db: a temperature value would fail the test
+  EXPECT_CALL(*climate_, step(_)).WillRepeatedly(Return(std::nullopt));
+
+  coop_->step(t0);
 }
