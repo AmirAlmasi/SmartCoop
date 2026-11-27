@@ -14,6 +14,7 @@ target_link_libraries(smart_coop_core PUBLIC SQLiteCpp Threads::Threads)
 
 # Production only: the real hardware classes and the factory that wires the real objects.
 add_library(smart_coop_platform STATIC
+  src/bh1750_sensor.cpp
   src/dht11_sensor.cpp
   src/real_lgpio.cpp
   src/factory.cpp)

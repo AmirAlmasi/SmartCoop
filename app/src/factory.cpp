@@ -2,6 +2,7 @@
 
 #include <chrono>
 
+#include "bh1750_sensor.hpp"
 #include "climate_controller.hpp"
 #include "database_handler.hpp"
 #include "dht11_sensor.hpp"
@@ -17,6 +18,7 @@ constexpr int FAN_PIN = 18;     // BCM18, relay IN1
 constexpr int HEATER_PIN = 23;  // BCM23, relay IN2
 constexpr int DHT11_PIN = 4;    // BCM4
 constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seconds{5}};
+constexpr std::chrono::seconds LIGHT_INTERVAL{5};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{5};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
 }  // namespace
@@ -40,6 +42,8 @@ std::unique_ptr<IClimateController> Factory::createClimateController() {
                                              createRelay(FAN_PIN), CLIMATE_LIMITS);
 }
 
+std::unique_ptr<ILightSensor> Factory::createLightSensor() { return std::make_unique<Bh1750Sensor>(); }
+
 std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(); }
 
 std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
@@ -48,5 +52,6 @@ std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
 
 std::unique_ptr<SmartCoop> Factory::createSmartCoop() {
   return std::make_unique<SmartCoop>(createGpioHandler(), createDatabaseHandler(),
-                                     createClimateController(), UPLOAD_INTERVAL);
+                                     createClimateController(), createLightSensor(),
+                                     LIGHT_INTERVAL, UPLOAD_INTERVAL);
 }

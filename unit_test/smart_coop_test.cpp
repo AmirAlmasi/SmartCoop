@@ -12,6 +12,7 @@
 #include "mock_climate_controller.hpp"
 #include "mock_database_handler.hpp"
 #include "mock_gpio_handler.hpp"
+#include "mock_light_sensor.hpp"
 #include "smart_coop.hpp"
 
 using namespace std::chrono_literals;
@@ -29,10 +30,12 @@ class SmartCoopTest : public ::testing::Test {
     auto gpio = std::make_unique<StrictMock<MockGpioHandler>>();
     auto db = std::make_unique<StrictMock<MockDatabaseHandler>>();
     auto climate = std::make_unique<NiceMock<MockClimateController>>();
+    auto light = std::make_unique<NiceMock<MockLightSensor>>();
     gpio_ = gpio.get();
     db_ = db.get();
     climate_ = climate.get();
-    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), 5s);
+    light_ = light.get();
+    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), std::move(light), 5s, 5s);
   }
 
   void allowLedActivity() {
@@ -57,6 +60,7 @@ class SmartCoopTest : public ::testing::Test {
   StrictMock<MockGpioHandler>* gpio_;
   StrictMock<MockDatabaseHandler>* db_;
   NiceMock<MockClimateController>* climate_;
+  NiceMock<MockLightSensor>* light_;
   std::unique_ptr<SmartCoop> coop_;
 };
 
@@ -209,4 +213,36 @@ TEST_F(SmartCoopTest, TheHeaterAndFanAreStillSwitchedOffWhenTheLedCannotBe) {
   ::testing::internal::CaptureStderr();
   coop_->run(keepRunning);
   EXPECT_THAT(::testing::internal::GetCapturedStderr(), HasSubstr("LED switch-off failed"));
+}
+
+TEST_F(SmartCoopTest, ReadsTheLightRightAwayAndThenOnlyEveryFiveSeconds) {
+  allowLedActivity();
+  handOffReturns([this](int) { return pendingFuture(); });
+  EXPECT_CALL(*light_, readLux()).Times(3).WillRepeatedly(Return(300.0));
+  EXPECT_CALL(*db_, setValue("lux", 300)).Times(3);
+
+  coop_->step(t0);       // first step reads
+  coop_->step(t0 + 1s);
+  coop_->step(t0 + 4s);
+  coop_->step(t0 + 5s);  // 5 s later
+  coop_->step(t0 + 7s);
+  coop_->step(t0 + 10s);
+}
+
+TEST_F(SmartCoopTest, BuffersTheLightRoundedToWholeLux) {
+  allowLedActivity();
+  EXPECT_CALL(*light_, readLux()).WillOnce(Return(1966.7));
+  EXPECT_CALL(*db_, setValue("lux", 1967));
+
+  coop_->step(t0);
+}
+
+TEST_F(SmartCoopTest, AFailedLightReadBuffersNothingAndIsNotRetriedBeforeTheInterval) {
+  allowLedActivity();  // StrictMock db: a lux value would fail the test
+  EXPECT_CALL(*light_, readLux()).Times(1).WillOnce(Return(std::nullopt));
+
+  ::testing::internal::CaptureStderr();
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+  EXPECT_THAT(::testing::internal::GetCapturedStderr(), HasSubstr("Light read failed"));
 }

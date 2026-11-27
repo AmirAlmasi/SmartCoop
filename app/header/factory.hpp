@@ -6,6 +6,7 @@
 #include "i_database_handler.hpp"
 #include "i_file_sender.hpp"
 #include "i_gpio_handler.hpp"
+#include "i_light_sensor.hpp"
 #include "i_lgpio.hpp"
 #include "i_relay.hpp"
 #include "i_temperature_sensor.hpp"
@@ -20,6 +21,7 @@ class Factory {
   static std::unique_ptr<IRelay> createRelay(int pin);
   static std::unique_ptr<ITemperatureSensor> createTemperatureSensor();
   static std::unique_ptr<IClimateController> createClimateController();
+  static std::unique_ptr<ILightSensor> createLightSensor();
   static std::unique_ptr<IFileSender> createFileSender();
   static std::unique_ptr<IDatabaseHandler> createDatabaseHandler();
   static std::unique_ptr<SmartCoop> createSmartCoop();

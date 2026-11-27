@@ -9,13 +9,15 @@
 #include "i_climate_controller.hpp"
 #include "i_database_handler.hpp"
 #include "i_gpio_handler.hpp"
+#include "i_light_sensor.hpp"
 
 class SmartCoop {
  public:
   using Clock = std::chrono::steady_clock;
 
   SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
-            std::unique_ptr<IClimateController> climate, std::chrono::seconds uploadInterval);
+            std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
+            std::chrono::seconds lightInterval, std::chrono::seconds uploadInterval);
 
   // One iteration of the loop; 'now' is passed in so the timing can be tested.
   void step(Clock::time_point now);
@@ -31,6 +33,9 @@ class SmartCoop {
   std::unique_ptr<IGpioHandler> gpio_;
   std::unique_ptr<IDatabaseHandler> db_;
   std::unique_ptr<IClimateController> climate_;
+  std::unique_ptr<ILightSensor> light_;
+  std::chrono::seconds lightInterval_;
+  std::optional<Clock::time_point> lastLightRead_;
   std::chrono::seconds uploadInterval_;
   bool ledOn_ = false;
   std::optional<Clock::time_point> lastHandOff_;

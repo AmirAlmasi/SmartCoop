@@ -11,11 +11,13 @@ constexpr std::chrono::milliseconds STOP_POLL{50};
 }
 
 SmartCoop::SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
-                     std::unique_ptr<IClimateController> climate,
-                     std::chrono::seconds uploadInterval)
+                     std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
+                     std::chrono::seconds lightInterval, std::chrono::seconds uploadInterval)
     : gpio_(std::move(gpio)),
       db_(std::move(db)),
       climate_(std::move(climate)),
+      light_(std::move(light)),
+      lightInterval_(lightInterval),
       uploadInterval_(uploadInterval) {}
 
 void SmartCoop::step(Clock::time_point now) {
@@ -29,6 +31,16 @@ void SmartCoop::step(Clock::time_point now) {
   if (const auto temperature = climate_->step(now)) {
     db_->setValue("temperature_x10", static_cast<int>(std::lround(*temperature * 10)));
     std::cout << "Temperature " << *temperature << " C" << std::endl;
+  }
+
+  if (!lastLightRead_ || now - *lastLightRead_ >= lightInterval_) {
+    lastLightRead_ = now;
+    if (const auto lux = light_->readLux()) {
+      db_->setValue("lux", static_cast<int>(std::lround(*lux)));
+      std::cout << "Light " << *lux << " lux" << std::endl;
+    } else {
+      std::cerr << "Light read failed" << std::endl;
+    }
   }
 
   if (upload_.valid() && upload_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
