@@ -11,12 +11,13 @@ constexpr std::chrono::milliseconds STOP_POLL{50};
 }
 
 SmartCoop::SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
-                     std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
+                     std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light, std::unique_ptr<IMqttGateway> mqtt,
                      std::chrono::seconds lightInterval, std::chrono::seconds uploadInterval)
     : gpio_(std::move(gpio)),
       db_(std::move(db)),
       climate_(std::move(climate)),
       light_(std::move(light)),
+      mqtt_(std::move(mqtt)),
       lightInterval_(lightInterval),
       uploadInterval_(uploadInterval) {}
 
@@ -28,9 +29,12 @@ void SmartCoop::step(Clock::time_point now) {
   db_->setValue("led", ledOn_ ? 1 : 0);
   std::cout << "LED " << (ledOn_ ? "ON" : "OFF") << std::endl;
 
+  for (const auto& command : mqtt_->step(now)) climate_->command(command.actuator, command.on, now);
+
   if (const auto temperature = climate_->step(now)) {
     db_->setValue("temperature_x10", static_cast<int>(std::lround(*temperature * 10)));
     std::cout << "Temperature " << *temperature << " C" << std::endl;
+    mqtt_->publishTemperature(*temperature);
   }
 
   if (!lastLightRead_ || now - *lastLightRead_ >= lightInterval_) {
@@ -38,6 +42,7 @@ void SmartCoop::step(Clock::time_point now) {
     if (const auto lux = light_->readLux()) {
       db_->setValue("lux", static_cast<int>(std::lround(*lux)));
       std::cout << "Light " << *lux << " lux" << std::endl;
+      mqtt_->publishLight(*lux);
     } else {
       std::cerr << "Light read failed" << std::endl;
     }

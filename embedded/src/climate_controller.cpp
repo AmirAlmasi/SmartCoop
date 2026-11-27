@@ -18,8 +18,8 @@ std::optional<double> ClimateController::step(Clock::time_point now) {
   const bool cold = temperature && *temperature < limits_.minC;
   const bool hot = temperature && *temperature > limits_.maxC;
   // Overshoot: the opposite device is needed now, so stop the running one first.
-  if (cold && fan_.on) switchOff(fan_);
-  if (hot && heater_.on) switchOff(heater_);
+  if (cold && fan_.on && !fan_.manual) switchOff(fan_);
+  if (hot && heater_.on && !heater_.manual) switchOff(heater_);
   update(heater_, fan_, cold, now);
   update(fan_, heater_, hot, now);
   return temperature;
@@ -27,6 +27,7 @@ std::optional<double> ClimateController::step(Clock::time_point now) {
 
 void ClimateController::update(Channel& channel, const Channel& other, bool needed,
                                Clock::time_point now) {
+  if (channel.manual) return;
   if (channel.on) {
     if (now >= channel.offAt) {
       if (needed) {
@@ -53,6 +54,20 @@ void ClimateController::switchOff(Channel& channel) {
   std::cout << channel.name << " OFF" << std::endl;
 }
 
+void ClimateController::command(Actuator actuator, bool on, Clock::time_point now) {
+  Channel& channel = actuator == Actuator::Heater ? heater_ : fan_;
+  Channel& other = actuator == Actuator::Heater ? fan_ : heater_;
+  if (on) {
+    if (other.on) switchOff(other);
+    other.manual = false;
+    if (!channel.on) switchOn(channel, now);
+    channel.manual = true;
+  } else {
+    channel.manual = false;
+    if (channel.on) switchOff(channel);
+  }
+}
+
 void ClimateController::shutdown() {
   for (Channel* channel : {&heater_, &fan_}) {
     try {
@@ -61,6 +76,7 @@ void ClimateController::shutdown() {
       std::cerr << channel->name << " switch-off failed: " << e.what() << std::endl;
     }
     channel->on = false;
+    channel->manual = false;
   }
   std::cout << "Heater OFF, Fan OFF" << std::endl;
 }

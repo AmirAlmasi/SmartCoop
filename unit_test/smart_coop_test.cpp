@@ -13,6 +13,7 @@
 #include "mock_database_handler.hpp"
 #include "mock_gpio_handler.hpp"
 #include "mock_light_sensor.hpp"
+#include "mock_mqtt_gateway.hpp"
 #include "smart_coop.hpp"
 
 using namespace std::chrono_literals;
@@ -31,11 +32,13 @@ class SmartCoopTest : public ::testing::Test {
     auto db = std::make_unique<StrictMock<MockDatabaseHandler>>();
     auto climate = std::make_unique<NiceMock<MockClimateController>>();
     auto light = std::make_unique<NiceMock<MockLightSensor>>();
+    auto mqtt = std::make_unique<NiceMock<MockMqttGateway>>();
     gpio_ = gpio.get();
     db_ = db.get();
     climate_ = climate.get();
     light_ = light.get();
-    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), std::move(light), 5s, 5s);
+    mqtt_ = mqtt.get();
+    coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), std::move(light), std::move(mqtt), 5s, 5s);
   }
 
   void allowLedActivity() {
@@ -61,6 +64,7 @@ class SmartCoopTest : public ::testing::Test {
   StrictMock<MockDatabaseHandler>* db_;
   NiceMock<MockClimateController>* climate_;
   NiceMock<MockLightSensor>* light_;
+  NiceMock<MockMqttGateway>* mqtt_;
   std::unique_ptr<SmartCoop> coop_;
 };
 
@@ -245,4 +249,36 @@ TEST_F(SmartCoopTest, AFailedLightReadBuffersNothingAndIsNotRetriedBeforeTheInte
   coop_->step(t0);
   coop_->step(t0 + 1s);
   EXPECT_THAT(::testing::internal::GetCapturedStderr(), HasSubstr("Light read failed"));
+}
+
+TEST_F(SmartCoopTest, PublishesEachTemperatureReadingToMqtt) {
+  allowLedActivity();
+  EXPECT_CALL(*db_, setValue("temperature_x10", _)).Times(AnyNumber());
+  EXPECT_CALL(*climate_, step(_)).WillOnce(Return(23.4)).WillOnce(Return(std::nullopt));
+  EXPECT_CALL(*mqtt_, publishTemperature(23.4)).Times(1);  // nothing for the failed read
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+}
+
+TEST_F(SmartCoopTest, PublishesTheLightToMqttEveryTimeItIsRead) {
+  allowLedActivity();
+  handOffReturns([this](int) { return pendingFuture(); });
+  EXPECT_CALL(*light_, readLux()).WillRepeatedly(Return(300.0));
+  EXPECT_CALL(*db_, setValue("lux", 300)).Times(AnyNumber());
+  EXPECT_CALL(*mqtt_, publishLight(300.0)).Times(2);
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);  // not due yet
+  coop_->step(t0 + 5s);
+}
+
+TEST_F(SmartCoopTest, AppliesReceivedActuatorCommandsToTheClimateController) {
+  allowLedActivity();
+  EXPECT_CALL(*mqtt_, step(t0)).WillOnce(Return(std::vector<ActuatorCommand>{
+      {Actuator::Heater, true}, {Actuator::Fan, false}}));
+  EXPECT_CALL(*climate_, command(Actuator::Heater, true, t0));
+  EXPECT_CALL(*climate_, command(Actuator::Fan, false, t0));
+
+  coop_->step(t0);
 }
