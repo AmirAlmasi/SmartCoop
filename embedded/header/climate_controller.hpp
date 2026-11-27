@@ -23,8 +23,10 @@ class ClimateController : public IClimateController {
                     std::unique_ptr<IRelay> fan, Limits limits);
 
   std::optional<double> step(Clock::time_point now) override;
-  void command(Actuator actuator, bool on, Clock::time_point now) override;
+  void command(Actuator actuator, bool on, Clock::time_point now, Clock::duration manualDuration = Clock::duration::zero()) override;
+  void evaluate(const std::optional<double>& temperature, Clock::time_point now) override;
   bool isOn(Actuator actuator) const override;
+  void setLimits(double minC, double maxC, Clock::duration runTime) override;
   void shutdown() override;
 
  private:
@@ -34,6 +36,7 @@ class ClimateController : public IClimateController {
     bool on = false;
     bool manual = false;  // switched on by command(): automatic control ignores it
     Clock::time_point offAt{};
+    Clock::time_point manualUntil{};
   };
 
   // .needed.: the reading asks for this device.

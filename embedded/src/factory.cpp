@@ -13,6 +13,7 @@
 #include "paho_mqtt_client.hpp"
 #include "real_lgpio.hpp"
 #include "relay.hpp"
+#include "coop_config.hpp"
 
 namespace {
 // Configuration for now; a config object will replace these later.
@@ -20,10 +21,11 @@ constexpr int LED_PIN = 17;     // BCM17
 constexpr int FAN_PIN = 18;     // BCM18, relay IN1
 constexpr int HEATER_PIN = 23;  // BCM23, relay IN2
 constexpr int DHT11_PIN = 4;    // BCM4
-constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seconds{5}};
-constexpr std::chrono::seconds LIGHT_INTERVAL{5};
-constexpr std::chrono::seconds METRICS_INTERVAL{5};
-constexpr std::chrono::seconds UPLOAD_INTERVAL{10};
+constexpr CoopConfig DEFAULT_CONFIG{};
+constexpr ClimateController::Limits CLIMATE_LIMITS{DEFAULT_CONFIG.temperatureMinC, DEFAULT_CONFIG.temperatureMaxC, DEFAULT_CONFIG.climateRunTime};
+constexpr std::chrono::seconds LIGHT_INTERVAL{DEFAULT_CONFIG.lightInterval};
+constexpr std::chrono::seconds METRICS_INTERVAL{DEFAULT_CONFIG.metricsInterval};
+constexpr std::chrono::seconds UPLOAD_INTERVAL{DEFAULT_CONFIG.uploadInterval};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
 constexpr const char* HTTP_UPLOAD_URL = "http://100.100.13.120:8000/upload";
 
@@ -88,5 +90,5 @@ std::unique_ptr<SmartCoop> Factory::createSmartCoop() {
   return std::make_unique<SmartCoop>(
       createGpioHandler(), std::move(db), createClimateController(), createLightSensor(),
       createMqttGateway(), createSystemMetrics(),
-      SmartCoop::Intervals{LIGHT_INTERVAL, METRICS_INTERVAL, UPLOAD_INTERVAL});
+      SmartCoop::Intervals{LIGHT_INTERVAL, METRICS_INTERVAL, UPLOAD_INTERVAL}, DEFAULT_CONFIG);
 }

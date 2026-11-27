@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "i_climate_controller.hpp"
+#include "coop_config.hpp"
 #include "i_database_handler.hpp"
 #include "i_gpio_handler.hpp"
 #include "i_light_sensor.hpp"
@@ -26,7 +27,7 @@ class SmartCoop {
   SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
             std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
             std::unique_ptr<IMqttGateway> mqtt, std::unique_ptr<ISystemMetrics> metrics,
-            Intervals intervals);
+            Intervals intervals, CoopConfig config = {});
 
   // One iteration of the loop; 'now' is passed in so the timing can be tested.
   void step(Clock::time_point now);
@@ -58,6 +59,10 @@ class SmartCoop {
   std::unique_ptr<IMqttGateway> mqtt_;
   std::unique_ptr<ISystemMetrics> metrics_;
   Intervals intervals_;
+  CoopConfig config_;
+  std::optional<Clock::time_point> heaterManualUntil_, fanManualUntil_, ledManualUntil_;
+  std::optional<Clock::time_point> lastTemperatureRead_;
+  std::optional<double> cachedTemperature_;
   std::optional<Clock::time_point> lastLightRead_;
   std::optional<Clock::time_point> lastMetrics_;
   bool ledOn_ = false;

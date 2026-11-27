@@ -145,9 +145,9 @@ TEST_F(ClimateControllerTest, ShutdownStopsARunningHeaterAndStartsNothingAfterwa
 
 TEST_F(ClimateControllerTest, ManualOnKeepsTheHeaterRunningPastTheAutomaticRunTime) {
   EXPECT_CALL(*heater_, setOn(true)).Times(1);
-  controller_->command(Actuator::Heater, true, t0);
+  controller_->command(Actuator::Heater, true, t0, 120s);
   step(1s, 24.5);
-  step(60s, 24.5);  // would be off by now under automatic control; no relay call expected
+  step(60s, 24.5);  // the manual override remains active
 }
 
 TEST_F(ClimateControllerTest, ManualOffStopsTheDeviceAndHandsItBackToAutomaticControl) {
@@ -171,8 +171,8 @@ TEST_F(ClimateControllerTest, ManualOnSwitchesTheOtherDeviceOffFirst) {
 
 TEST_F(ClimateControllerTest, AutomaticControlDoesNotCutOrBlockAManuallyStartedDevice) {
   EXPECT_CALL(*fan_, setOn(true)).Times(1);
-  controller_->command(Actuator::Fan, true, t0);
-  step(1s, 20.0);  // cold: the heater must not start while the fan is on, the fan stays on
+  controller_->command(Actuator::Fan, true, t0, 120s);
+  step(1s, 20.0);  // cold: the heater must not start while the fan is on
   step(10s, 20.0);
 }
 

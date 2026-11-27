@@ -42,9 +42,10 @@ class SmartCoopTest : public ::testing::Test {
     mqtt_ = mqtt.get();
     metrics_ = metrics.get();
     EXPECT_CALL(*mqtt_, publishActuatorState(_, _)).Times(AnyNumber());
+    ON_CALL(*mqtt_, takeConfigUpdate()).WillByDefault(Return(std::nullopt));
     coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate),
                                         std::move(light), std::move(mqtt), std::move(metrics),
-                                        SmartCoop::Intervals{5s, 5s, 5s});
+                                        SmartCoop::Intervals{5s, 5s, 5s}, [] { CoopConfig c; c.temperatureInterval = 1s; return c; }());
   }
 
   // Tests that look at specific rows add their own, more specific expectations on top.
@@ -143,8 +144,8 @@ TEST_F(SmartCoopTest, HeaterAndFanCommandsGoToTheClimateControllerAndAreBuffered
   allowAnyActivity();
   EXPECT_CALL(*mqtt_, step(t0)).WillOnce(Return(std::vector<ActuatorCommand>{
       {Actuator::Heater, true}, {Actuator::Fan, false}}));
-  EXPECT_CALL(*climate_, command(Actuator::Heater, true, t0));
-  EXPECT_CALL(*climate_, command(Actuator::Fan, false, t0));
+  EXPECT_CALL(*climate_, command(Actuator::Heater, true, t0, std::chrono::duration_cast<SmartCoop::Clock::duration>(300s)));
+  EXPECT_CALL(*climate_, command(Actuator::Fan, false, t0, SmartCoop::Clock::duration::zero()));
   EXPECT_CALL(*gpio_, setLed(_)).Times(0);
   EXPECT_CALL(*db_, setValue("cmd_heater", 1)).Times(1);
   EXPECT_CALL(*db_, setValue("cmd_fan", 0)).Times(1);
@@ -452,5 +453,16 @@ TEST_F(SmartCoopTest, KeepsTheLedUnchangedWhenTheLightReadFails) {
   EXPECT_CALL(*light_, readLux()).WillOnce(Return(std::nullopt));
   EXPECT_CALL(*gpio_, setLed(_)).Times(0);
 
+  coop_->step(t0);
+}
+
+TEST_F(SmartCoopTest, AppliesMqttRuntimeConfiguration) {
+  allowAnyActivity();
+  CoopConfig config;
+  config.luxLedThreshold = 7.5;
+  config.lightInterval = 9s;
+  EXPECT_CALL(*mqtt_, takeConfigUpdate()).WillOnce(Return(config));
+  EXPECT_CALL(*climate_, setLimits(config.temperatureMinC, config.temperatureMaxC, std::chrono::duration_cast<SmartCoop::Clock::duration>(config.climateRunTime)));
+  EXPECT_CALL(*mqtt_, publishConfig(_));
   coop_->step(t0);
 }
