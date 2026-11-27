@@ -23,6 +23,7 @@ class ClimateController : public IClimateController {
                     std::unique_ptr<IRelay> fan, Limits limits);
 
   std::optional<double> step(Clock::time_point now) override;
+  void command(Actuator actuator, bool on, Clock::time_point now) override;
   void shutdown() override;
 
  private:
@@ -30,6 +31,7 @@ class ClimateController : public IClimateController {
     std::unique_ptr<IRelay> relay;
     const char* name;
     bool on = false;
+    bool manual = false;  // switched on by command(): automatic control ignores it
     Clock::time_point offAt{};
   };
 

@@ -8,6 +8,7 @@
 #include "i_gpio_handler.hpp"
 #include "i_light_sensor.hpp"
 #include "i_lgpio.hpp"
+#include "i_mqtt_gateway.hpp"
 #include "i_relay.hpp"
 #include "i_temperature_sensor.hpp"
 #include "smart_coop.hpp"
@@ -22,6 +23,7 @@ class Factory {
   static std::unique_ptr<ITemperatureSensor> createTemperatureSensor();
   static std::unique_ptr<IClimateController> createClimateController();
   static std::unique_ptr<ILightSensor> createLightSensor();
+  static std::unique_ptr<IMqttGateway> createMqttGateway();
   static std::unique_ptr<IFileSender> createFileSender();
   static std::unique_ptr<IDatabaseHandler> createDatabaseHandler();
   static std::unique_ptr<SmartCoop> createSmartCoop();

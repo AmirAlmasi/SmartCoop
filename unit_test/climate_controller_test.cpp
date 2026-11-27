@@ -142,3 +142,48 @@ TEST_F(ClimateControllerTest, ShutdownStopsARunningHeaterAndStartsNothingAfterwa
   EXPECT_CALL(*heater_, setOn(true));  // the controller knows it is off: a cold reading restarts it
   step(1s, 23.0);
 }
+
+TEST_F(ClimateControllerTest, ManualOnKeepsTheHeaterRunningPastTheAutomaticRunTime) {
+  EXPECT_CALL(*heater_, setOn(true)).Times(1);
+  controller_->command(Actuator::Heater, true, t0);
+  step(1s, 24.5);
+  step(60s, 24.5);  // would be off by now under automatic control; no relay call expected
+}
+
+TEST_F(ClimateControllerTest, ManualOffStopsTheDeviceAndHandsItBackToAutomaticControl) {
+  InSequence seq;
+  EXPECT_CALL(*fan_, setOn(true));
+  EXPECT_CALL(*fan_, setOn(false));
+  EXPECT_CALL(*heater_, setOn(true));
+  controller_->command(Actuator::Fan, true, t0);
+  controller_->command(Actuator::Fan, false, t0 + 1s);
+  step(2s, 20.0);  // cold again: automatic control starts the heater
+}
+
+TEST_F(ClimateControllerTest, ManualOnSwitchesTheOtherDeviceOffFirst) {
+  InSequence seq;
+  EXPECT_CALL(*heater_, setOn(true));
+  EXPECT_CALL(*heater_, setOn(false));
+  EXPECT_CALL(*fan_, setOn(true));
+  controller_->command(Actuator::Heater, true, t0);
+  controller_->command(Actuator::Fan, true, t0 + 1s);
+}
+
+TEST_F(ClimateControllerTest, AutomaticControlDoesNotCutOrBlockAManuallyStartedDevice) {
+  EXPECT_CALL(*fan_, setOn(true)).Times(1);
+  controller_->command(Actuator::Fan, true, t0);
+  step(1s, 20.0);  // cold: the heater must not start while the fan is on, the fan stays on
+  step(10s, 20.0);
+}
+
+TEST_F(ClimateControllerTest, ManualOffForADeviceThatIsAlreadyOffDoesNothing) {
+  controller_->command(Actuator::Heater, false, t0);  // StrictMock: no relay call
+}
+
+TEST_F(ClimateControllerTest, ShutdownSwitchesAManuallyStartedDeviceOff) {
+  EXPECT_CALL(*heater_, setOn(true));
+  controller_->command(Actuator::Heater, true, t0);
+  EXPECT_CALL(*heater_, setOn(false));
+  EXPECT_CALL(*fan_, setOn(false));
+  controller_->shutdown();
+}

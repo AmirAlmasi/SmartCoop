@@ -3,6 +3,8 @@
 #include <chrono>
 #include <optional>
 
+enum class Actuator { Heater, Fan };
+
 class IClimateController {
  public:
   using Clock = std::chrono::steady_clock;
@@ -12,6 +14,11 @@ class IClimateController {
   // Reads the temperature and switches the heater/fan as needed. Returns the temperature
   // in degrees Celsius, or nothing if the sensor could not be read.
   virtual std::optional<double> step(Clock::time_point now) = 0;
+
+  // Manual control. ON keeps the device running until an OFF command (automatic control
+  // leaves it alone); the other device is switched off first. OFF stops the device and
+  // hands it back to automatic control.
+  virtual void command(Actuator actuator, bool on, Clock::time_point now) = 0;
 
   // Explicitly switches the heater and the fan off (always writes the off level to both).
   virtual void shutdown() = 0;

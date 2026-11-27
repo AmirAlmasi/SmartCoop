@@ -8,6 +8,8 @@
 #include "dht11_sensor.hpp"
 #include "file_sender.hpp"
 #include "gpio_handler.hpp"
+#include "mqtt_gateway.hpp"
+#include "paho_mqtt_client.hpp"
 #include "real_lgpio.hpp"
 #include "relay.hpp"
 
@@ -21,6 +23,14 @@ constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seco
 constexpr std::chrono::seconds LIGHT_INTERVAL{5};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{5};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
+
+// Placeholder MQTT settings until the real topics are defined.
+constexpr const char* MQTT_URI = "tcp://127.0.0.1:1883";
+constexpr const char* MQTT_CLIENT_ID = "smartcoop-embedded";
+const MqttGateway::Topics MQTT_TOPICS{"smartcoop/sensors/temperature", "smartcoop/sensors/light",
+                                      "smartcoop/actuators/heater/set",
+                                      "smartcoop/actuators/fan/set"};
+constexpr std::chrono::seconds MQTT_RECONNECT_INTERVAL{5};
 }  // namespace
 
 std::unique_ptr<ILgpio> Factory::createLgpio() { return std::make_unique<RealLgpio>(); }
@@ -44,6 +54,11 @@ std::unique_ptr<IClimateController> Factory::createClimateController() {
 
 std::unique_ptr<ILightSensor> Factory::createLightSensor() { return std::make_unique<Bh1750Sensor>(); }
 
+std::unique_ptr<IMqttGateway> Factory::createMqttGateway() {
+  return std::make_unique<MqttGateway>(std::make_unique<PahoMqttClient>(MQTT_URI, MQTT_CLIENT_ID),
+                                       MQTT_TOPICS, MQTT_RECONNECT_INTERVAL);
+}
+
 std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(); }
 
 std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
@@ -52,6 +67,6 @@ std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
 
 std::unique_ptr<SmartCoop> Factory::createSmartCoop() {
   return std::make_unique<SmartCoop>(createGpioHandler(), createDatabaseHandler(),
-                                     createClimateController(), createLightSensor(),
+                                     createClimateController(), createLightSensor(), createMqttGateway(),
                                      LIGHT_INTERVAL, UPLOAD_INTERVAL);
 }

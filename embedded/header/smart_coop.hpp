@@ -10,6 +10,7 @@
 #include "i_database_handler.hpp"
 #include "i_gpio_handler.hpp"
 #include "i_light_sensor.hpp"
+#include "i_mqtt_gateway.hpp"
 
 class SmartCoop {
  public:
@@ -17,7 +18,8 @@ class SmartCoop {
 
   SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
             std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
-            std::chrono::seconds lightInterval, std::chrono::seconds uploadInterval);
+            std::unique_ptr<IMqttGateway> mqtt, std::chrono::seconds lightInterval,
+            std::chrono::seconds uploadInterval);
 
   // One iteration of the loop; 'now' is passed in so the timing can be tested.
   void step(Clock::time_point now);
@@ -34,6 +36,7 @@ class SmartCoop {
   std::unique_ptr<IDatabaseHandler> db_;
   std::unique_ptr<IClimateController> climate_;
   std::unique_ptr<ILightSensor> light_;
+  std::unique_ptr<IMqttGateway> mqtt_;
   std::chrono::seconds lightInterval_;
   std::optional<Clock::time_point> lastLightRead_;
   std::chrono::seconds uploadInterval_;
