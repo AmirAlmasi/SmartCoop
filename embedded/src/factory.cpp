@@ -23,8 +23,9 @@ constexpr int DHT11_PIN = 4;    // BCM4
 constexpr ClimateController::Limits CLIMATE_LIMITS{24.0, 25.0, std::chrono::seconds{5}};
 constexpr std::chrono::seconds LIGHT_INTERVAL{5};
 constexpr std::chrono::seconds METRICS_INTERVAL{5};
-constexpr std::chrono::seconds UPLOAD_INTERVAL{5};
+constexpr std::chrono::seconds UPLOAD_INTERVAL{10};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
+constexpr const char* HTTP_UPLOAD_URL = "http://100.124.168.40:8000/upload";
 
 // MQTT contract shared with server/server.py.
 constexpr const char* MQTT_URI = "tcp://127.0.0.1:1883";
@@ -65,7 +66,7 @@ std::unique_ptr<IMqttGateway> Factory::createMqttGateway() {
                                        MQTT_TOPICS, MQTT_RECONNECT_INTERVAL);
 }
 
-std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(); }
+std::unique_ptr<IFileSender> Factory::createFileSender() { return std::make_unique<FileSender>(HTTP_UPLOAD_URL); }
 
 std::unique_ptr<IDatabaseHandler> Factory::createDatabaseHandler() {
   return std::make_unique<DatabaseHandler>(DATABASE_PATH, createFileSender());
