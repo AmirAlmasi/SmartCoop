@@ -10,4 +10,6 @@ class MockMqttGateway : public IMqttGateway {
   MOCK_METHOD(void, publishTemperature, (double), (override));
   MOCK_METHOD(void, publishLux, (double), (override));
   MOCK_METHOD(void, publishActuatorState, (Actuator, bool), (override));
+  MOCK_METHOD(std::optional<CoopConfig>, takeConfigUpdate, (), (override));
+  MOCK_METHOD(void, publishConfig, (const CoopConfig&), (override));
 };

@@ -23,6 +23,8 @@ class MqttGateway : public IMqttGateway {
     std::string heaterState;
     std::string fanState;
     std::string lightState;
+    std::string configSet = "smartcoop/config/set";
+    std::string configState = "smartcoop/config/state";
   };
 
   MqttGateway(std::unique_ptr<IMqttClient> client, Topics topics,
@@ -33,6 +35,8 @@ class MqttGateway : public IMqttGateway {
   void publishTemperature(double celsius) override;
   void publishLux(double lux) override;
   void publishActuatorState(Actuator actuator, bool on) override;
+  std::optional<CoopConfig> takeConfigUpdate() override;
+  void publishConfig(const CoopConfig& config) override;
 
  private:
   void onMessage(const std::string& topic, const std::string& payload);
@@ -45,4 +49,7 @@ class MqttGateway : public IMqttGateway {
   bool subscribed_ = false;
   std::mutex mutex_;
   std::vector<ActuatorCommand> pending_;
+  std::optional<CoopConfig> configUpdate_;
+  CoopConfig currentConfig_{};
+  bool configPublished_ = false;
 };

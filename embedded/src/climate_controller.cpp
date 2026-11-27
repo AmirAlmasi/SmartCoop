@@ -12,22 +12,25 @@ ClimateController::ClimateController(std::unique_ptr<ITemperatureSensor> sensor,
       limits_(limits) {}
 
 std::optional<double> ClimateController::step(Clock::time_point now) {
-  const std::optional<double> temperature = sensor_->readCelsius();
-  if (!temperature) std::cerr << "Temperature read failed" << std::endl;
+  auto temperature = sensor_->readCelsius();
+  evaluate(temperature, now);
+  return temperature;
+}
 
+void ClimateController::evaluate(const std::optional<double>& temperature, Clock::time_point now) {
+  if (!temperature) std::cerr << "Temperature read failed" << std::endl;
   const bool cold = temperature && *temperature < limits_.minC;
   const bool hot = temperature && *temperature > limits_.maxC;
-  // Overshoot: the opposite device is needed now, so stop the running one first.
   if (cold && fan_.on && !fan_.manual) switchOff(fan_);
   if (hot && heater_.on && !heater_.manual) switchOff(heater_);
   update(heater_, fan_, cold, now);
   update(fan_, heater_, hot, now);
-  return temperature;
 }
 
 void ClimateController::update(Channel& channel, const Channel& other, bool needed,
                                Clock::time_point now) {
-  if (channel.manual) return;
+  if (channel.manual && now < channel.manualUntil) return;
+  if (channel.manual) channel.manual = false;
   if (channel.on) {
     if (now >= channel.offAt) {
       if (needed) {
@@ -60,7 +63,7 @@ bool ClimateController::isOn(Actuator actuator) const {
   return false;
 }
 
-void ClimateController::command(Actuator actuator, bool on, Clock::time_point now) {
+void ClimateController::command(Actuator actuator, bool on, Clock::time_point now, Clock::duration manualDuration) {
   if (actuator == Actuator::Light) return;  // the coop light is not a climate device
   Channel& channel = actuator == Actuator::Heater ? heater_ : fan_;
   Channel& other = actuator == Actuator::Heater ? fan_ : heater_;
@@ -69,10 +72,17 @@ void ClimateController::command(Actuator actuator, bool on, Clock::time_point no
     other.manual = false;
     if (!channel.on) switchOn(channel, now);
     channel.manual = true;
+    channel.manualUntil = now + (manualDuration > Clock::duration::zero() ? manualDuration : limits_.runTime);
   } else {
     channel.manual = false;
     if (channel.on) switchOff(channel);
   }
+}
+
+void ClimateController::setLimits(double minC, double maxC, Clock::duration runTime) {
+  limits_.minC = minC;
+  limits_.maxC = maxC;
+  limits_.runTime = std::chrono::duration_cast<std::chrono::seconds>(runTime);
 }
 
 void ClimateController::shutdown() {

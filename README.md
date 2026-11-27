@@ -298,3 +298,19 @@ Press `Ctrl+C` to stop the foreground process, then restore normal boot-time ope
 ```bash
 sudo systemctl enable --now smart-coop.service
 ```
+
+## Runtime Configuration over MQTT
+
+The embedded defaults are temperature min/max 24/25 C, light threshold 3 lux, climate run time 5 s, manual override 300 s, temperature sampling 2 s, light sampling 5 s, metrics sampling 5 s, and database upload 10 s.
+
+Publish partial JSON updates to `smartcoop/config/set`. Omitted fields retain their current values. The controller validates and publishes the active full configuration to `smartcoop/config/state`.
+
+```json
+{"temp_min_c":23.5,"temp_max_c":26,"lux_led_threshold":3,"manual_override_s":120,"upload_interval_s":30}
+```
+
+Supported keys are `temp_min_c`, `temp_max_c`, `lux_led_threshold`, `climate_run_time_s`, `manual_override_s`, `temperature_interval_s`, `light_interval_s`, `metrics_interval_s`, and `upload_interval_s`. Intervals and durations must be positive; the minimum temperature must remain below the maximum.
+
+Actuator commands remain on `actuators/heater`, `actuators/fan`, and `actuators/led`. `ON` uses the configured manual override duration; `ON:<seconds>` requests a positive per-command duration; `OFF` immediately turns the actuator off and returns climate control to automatic operation. While an ON override is active, automatic control leaves that actuator alone. The override expires and automatic control resumes afterward.
+
+The server exposes `GET /config` and `POST /config` for reading and changing configuration. Its `/control/{device}/{state}?duration_s=N` endpoint can also request a timed ON command. The server publishes changes to the same MQTT topics.

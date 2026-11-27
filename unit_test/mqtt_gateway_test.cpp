@@ -34,6 +34,7 @@ class MqttGatewayTest : public ::testing::Test {
     EXPECT_CALL(*client_, subscribe("t/heater/set")).WillOnce(Return(true));
     EXPECT_CALL(*client_, subscribe("t/fan/set")).WillOnce(Return(true));
     EXPECT_CALL(*client_, subscribe("t/light/set")).WillOnce(Return(true));
+    EXPECT_CALL(*client_, subscribe("smartcoop/config/set")).WillOnce(Return(true));
     gateway_->step(t0);
   }
 
@@ -57,6 +58,7 @@ TEST_F(MqttGatewayTest, ConnectsAndSubscribesToAllThreeActuatorTopicsOnTheFirstS
   EXPECT_CALL(*client_, subscribe("t/heater/set")).WillOnce(Return(true));
   EXPECT_CALL(*client_, subscribe("t/fan/set")).WillOnce(Return(true));
   EXPECT_CALL(*client_, subscribe("t/light/set")).WillOnce(Return(true));
+  EXPECT_CALL(*client_, subscribe("smartcoop/config/set")).WillOnce(Return(true));
 
   EXPECT_TRUE(gateway_->step(t0).empty());
 }
@@ -78,6 +80,7 @@ TEST_F(MqttGatewayTest, SubscribesAgainAfterTheConnectionWasLost) {
   EXPECT_CALL(*client_, subscribe("t/heater/set")).WillOnce(Return(true));
   EXPECT_CALL(*client_, subscribe("t/fan/set")).WillOnce(Return(true));
   EXPECT_CALL(*client_, subscribe("t/light/set")).WillOnce(Return(true));
+  EXPECT_CALL(*client_, subscribe("smartcoop/config/set")).WillOnce(Return(true));
 
   gateway_->step(t0 + 10s);
 }
