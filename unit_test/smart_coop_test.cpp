@@ -274,6 +274,7 @@ TEST_F(SmartCoopTest, PublishesEachTemperatureReadingToMqtt) {
 TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplicitly) {
   std::atomic<bool> keepRunning{true};
   allowAnyActivity();
+  EXPECT_CALL(*db_, handOff()).WillRepeatedly([] { return std::future<void>{}; });
   InSequence seq;
   EXPECT_CALL(*climate_, step(_)).WillOnce([&](SmartCoop::Clock::time_point) -> std::optional<double> {
     keepRunning = false;  // Ctrl+C
@@ -288,6 +289,7 @@ TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplic
 TEST_F(SmartCoopTest, ActuatorsAreSwitchedOffEvenWhenTheLoopEndsWithAnError) {
   std::atomic<bool> keepRunning{true};
   allowAnyActivity();
+  EXPECT_CALL(*db_, handOff()).WillRepeatedly([] { return std::future<void>{}; });
   InSequence seq;
   EXPECT_CALL(*climate_, step(_)).WillOnce([](SmartCoop::Clock::time_point) -> std::optional<double> {
     throw std::runtime_error("sensor exploded");
@@ -300,6 +302,7 @@ TEST_F(SmartCoopTest, ActuatorsAreSwitchedOffEvenWhenTheLoopEndsWithAnError) {
 
 TEST_F(SmartCoopTest, TheHeaterAndFanAreStillSwitchedOffWhenTheLedCannotBe) {
   std::atomic<bool> keepRunning{false};  // stopped before the first step
+  EXPECT_CALL(*db_, handOff()).WillRepeatedly([] { return std::future<void>{}; });
   EXPECT_CALL(*gpio_, setLed(false)).WillOnce([](bool) { throw std::runtime_error("gpio gone"); });
   EXPECT_CALL(*climate_, shutdown());
 
@@ -379,4 +382,42 @@ TEST_F(SmartCoopTest, TakesTheSystemSnapshotRightAwayAndThenOnlyEveryFiveSeconds
   coop_->step(t0 + 5s);
   coop_->step(t0 + 9s);
   coop_->step(t0 + 10s);
+}
+
+// ---- no transition is lost -----------------------------------------------------------
+
+TEST_F(SmartCoopTest, ASwitchCausedByACommandIsBufferedEvenWhenTheControlUndoesItInTheSameStep) {
+  allowAnyActivity();
+  EXPECT_CALL(*mqtt_, step(t0)).WillOnce(Return(std::vector<ActuatorCommand>{{Actuator::Heater, true}}));
+  // isOn is checked after the command (on), after the control step (off) and for the state row (off)
+  EXPECT_CALL(*climate_, isOn(Actuator::Heater))
+      .WillOnce(Return(true))
+      .WillRepeatedly(Return(false));
+  EXPECT_CALL(*db_, setValue("heater_switched", 1)).Times(1);
+  EXPECT_CALL(*db_, setValue("heater_switched", 0)).Times(1);
+
+  coop_->step(t0);
+}
+
+TEST_F(SmartCoopTest, TheSwitchOffAtShutdownIsBufferedAndEverythingBufferedIsUploadedBeforeExit) {
+  std::atomic<bool> keepRunning{true};
+  allowAnyActivity();
+  EXPECT_CALL(*climate_, step(_)).WillOnce([&](SmartCoop::Clock::time_point) -> std::optional<double> {
+    keepRunning = false;
+    return std::nullopt;
+  });
+  // the heater is on during the step and off once the climate control has been shut down
+  bool heaterOn = true;
+  EXPECT_CALL(*climate_, isOn(Actuator::Heater)).WillRepeatedly([&](Actuator) { return heaterOn; });
+  EXPECT_CALL(*climate_, shutdown()).WillOnce([&] { heaterOn = false; });
+  EXPECT_CALL(*db_, setValue("heater_switched", 1)).Times(1);
+  EXPECT_CALL(*db_, setValue("heater_switched", 0)).Times(1);
+  bool uploaded = false;
+  EXPECT_CALL(*db_, handOff()).WillOnce([&] {
+    uploaded = true;
+    return std::future<void>{};
+  });
+
+  coop_->run(keepRunning);
+  EXPECT_TRUE(uploaded);
 }

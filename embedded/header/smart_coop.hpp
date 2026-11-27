@@ -37,8 +37,12 @@ class SmartCoop {
 
  private:
   void apply(const ActuatorCommand& command, Clock::time_point now);
-  // Buffers the state every step and a "<name>_switched" row when it changed.
+  // Buffers the state of a device every step.
   void recordActuator(const std::string& name, bool on, bool& previous);
+  // Buffers a "<name>_switched" row for every device that changed since the last check.
+  void recordSwitches();
+  // Uploads what is still buffered and waits for it, so nothing is lost on exit.
+  void flushDatabase() noexcept;
   void recordTemperature(const std::optional<double>& temperature);
   void readLight();
   void recordMetrics();
