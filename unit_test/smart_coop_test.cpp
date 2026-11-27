@@ -432,3 +432,25 @@ TEST_F(SmartCoopTest, TheSwitchOffAtShutdownIsBufferedAndEverythingBufferedIsUpl
   coop_->run(keepRunning);
   EXPECT_TRUE(uploaded);
 }
+
+
+TEST_F(SmartCoopTest, TurnsTheLedOnBelowThreeLuxAndOffAtThreeLuxOrMore) {
+  allowAnyActivity();
+  handOffReturns([this](int) { return pendingFuture(); });
+  EXPECT_CALL(*light_, readLux())
+      .WillOnce(Return(2.9))
+      .WillOnce(Return(3.0));
+  EXPECT_CALL(*gpio_, setLed(true)).Times(1);
+  EXPECT_CALL(*gpio_, setLed(false)).Times(1);
+
+  coop_->step(t0);
+  coop_->step(t0 + 5s);
+}
+
+TEST_F(SmartCoopTest, KeepsTheLedUnchangedWhenTheLightReadFails) {
+  allowAnyActivity();
+  EXPECT_CALL(*light_, readLux()).WillOnce(Return(std::nullopt));
+  EXPECT_CALL(*gpio_, setLed(_)).Times(0);
+
+  coop_->step(t0);
+}

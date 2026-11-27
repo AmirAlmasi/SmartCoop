@@ -7,6 +7,7 @@
 namespace {
 constexpr std::chrono::seconds LOOP_PERIOD{1};
 constexpr std::chrono::milliseconds STOP_POLL{50};
+constexpr double LOW_LIGHT_THRESHOLD_LUX = 3.0;
 }
 
 SmartCoop::SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
@@ -94,6 +95,12 @@ void SmartCoop::readLight() {
   db_->setValue("lux", *lux);
   std::cout << "Light " << *lux << " lux" << std::endl;
   mqtt_->publishLux(*lux);
+  const bool shouldBeOn = *lux < LOW_LIGHT_THRESHOLD_LUX;
+  if (shouldBeOn != ledOn_) {
+    gpio_->setLed(shouldBeOn);
+    ledOn_ = shouldBeOn;
+    std::cout << "LED " << (ledOn_ ? "ON" : "OFF") << std::endl;
+  }
 }
 
 void SmartCoop::recordMetrics() {
