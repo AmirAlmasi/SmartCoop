@@ -38,6 +38,7 @@ class SmartCoopTest : public ::testing::Test {
     climate_ = climate.get();
     light_ = light.get();
     mqtt_ = mqtt.get();
+    EXPECT_CALL(*mqtt_, publishActuatorState(_, _)).Times(AnyNumber());
     coop_ = std::make_unique<SmartCoop>(std::move(gpio), std::move(db), std::move(climate), std::move(light), std::move(mqtt), 5s, 5s);
   }
 
@@ -68,18 +69,39 @@ class SmartCoopTest : public ::testing::Test {
   std::unique_ptr<SmartCoop> coop_;
 };
 
-TEST_F(SmartCoopTest, EveryStepTogglesTheLedAndBuffersItsState) {
-  InSequence seq;
-  EXPECT_CALL(*gpio_, setLed(true));
-  EXPECT_CALL(*db_, setValue("led", 1));
-  EXPECT_CALL(*gpio_, setLed(false));
-  EXPECT_CALL(*db_, setValue("led", 0));
-  EXPECT_CALL(*gpio_, setLed(true));
-  EXPECT_CALL(*db_, setValue("led", 1));
+TEST_F(SmartCoopTest, TheLedStaysOffAndItsStateIsBufferedAndPublishedEveryStep) {
+  EXPECT_CALL(*db_, setValue("led", 0)).Times(3);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Light, false)).Times(3);
 
   coop_->step(t0);
   coop_->step(t0 + 1s);
-  coop_->step(t0 + 2s);  // handOff() is not expected yet: StrictMock fails if it is called
+  coop_->step(t0 + 2s);  // no setLed, no handOff(): the StrictMocks fail the test if called
+}
+
+TEST_F(SmartCoopTest, ALightOnCommandSwitchesTheLedOnAndTheStateFollowsUntilAnOffCommand) {
+  EXPECT_CALL(*mqtt_, step(_))
+      .WillOnce(Return(std::vector<ActuatorCommand>{{Actuator::Light, true}}))
+      .WillOnce(Return(std::vector<ActuatorCommand>{}))
+      .WillOnce(Return(std::vector<ActuatorCommand>{{Actuator::Light, false}}));
+  EXPECT_CALL(*gpio_, setLed(true)).Times(1);
+  EXPECT_CALL(*gpio_, setLed(false)).Times(1);
+  EXPECT_CALL(*db_, setValue("led", 1)).Times(2);  // steps 1 and 2
+  EXPECT_CALL(*db_, setValue("led", 0)).Times(1);  // step 3
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Light, true)).Times(2);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Light, false)).Times(1);
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
+  coop_->step(t0 + 2s);
+}
+
+TEST_F(SmartCoopTest, HeaterAndFanCommandsGoToTheClimateControllerNotToTheLed) {
+  allowLedActivity();
+  EXPECT_CALL(*mqtt_, step(t0)).WillOnce(Return(std::vector<ActuatorCommand>{{Actuator::Heater, true}}));
+  EXPECT_CALL(*climate_, command(Actuator::Heater, true, t0));
+  EXPECT_CALL(*gpio_, setLed(_)).Times(0);
+
+  coop_->step(t0);
 }
 
 TEST_F(SmartCoopTest, HandsOffTheBufferOnlyOnceTheIntervalHasPassed) {
@@ -186,9 +208,11 @@ TEST_F(SmartCoopTest, BuffersNoTemperatureWhenTheSensorCouldNotBeRead) {
 TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplicitly) {
   std::atomic<bool> keepRunning{true};
   InSequence seq;
-  EXPECT_CALL(*gpio_, setLed(true)).WillOnce([&](bool) { keepRunning = false; });  // Ctrl+C
-  EXPECT_CALL(*db_, setValue("led", 1));
-  EXPECT_CALL(*climate_, step(_));
+  EXPECT_CALL(*db_, setValue("led", 0));
+  EXPECT_CALL(*climate_, step(_)).WillOnce([&](SmartCoop::Clock::time_point) -> std::optional<double> {
+    keepRunning = false;  // Ctrl+C
+    return std::nullopt;
+  });
   EXPECT_CALL(*gpio_, setLed(false));
   EXPECT_CALL(*climate_, shutdown());
 
@@ -198,8 +222,7 @@ TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplic
 TEST_F(SmartCoopTest, ActuatorsAreSwitchedOffEvenWhenTheLoopEndsWithAnError) {
   std::atomic<bool> keepRunning{true};
   InSequence seq;
-  EXPECT_CALL(*gpio_, setLed(true));
-  EXPECT_CALL(*db_, setValue("led", 1));
+  EXPECT_CALL(*db_, setValue("led", 0));
   EXPECT_CALL(*climate_, step(_)).WillOnce([](SmartCoop::Clock::time_point) -> std::optional<double> {
     throw std::runtime_error("sensor exploded");
   });
@@ -266,7 +289,7 @@ TEST_F(SmartCoopTest, PublishesTheLightToMqttEveryTimeItIsRead) {
   handOffReturns([this](int) { return pendingFuture(); });
   EXPECT_CALL(*light_, readLux()).WillRepeatedly(Return(300.0));
   EXPECT_CALL(*db_, setValue("lux", 300)).Times(AnyNumber());
-  EXPECT_CALL(*mqtt_, publishLight(300.0)).Times(2);
+  EXPECT_CALL(*mqtt_, publishLux(300.0)).Times(2);
 
   coop_->step(t0);
   coop_->step(t0 + 1s);  // not due yet
@@ -281,4 +304,16 @@ TEST_F(SmartCoopTest, AppliesReceivedActuatorCommandsToTheClimateController) {
   EXPECT_CALL(*climate_, command(Actuator::Fan, false, t0));
 
   coop_->step(t0);
+}
+
+TEST_F(SmartCoopTest, PublishesTheStateOfTheHeaterTheFanAndTheLedEveryStep) {
+  allowLedActivity();
+  EXPECT_CALL(*climate_, isOn(Actuator::Heater)).WillRepeatedly(Return(true));
+  EXPECT_CALL(*climate_, isOn(Actuator::Fan)).WillRepeatedly(Return(false));
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Heater, true)).Times(2);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Fan, false)).Times(2);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Light, false)).Times(2);
+
+  coop_->step(t0);
+  coop_->step(t0 + 1s);
 }

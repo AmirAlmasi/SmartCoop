@@ -54,7 +54,14 @@ void ClimateController::switchOff(Channel& channel) {
   std::cout << channel.name << " OFF" << std::endl;
 }
 
+bool ClimateController::isOn(Actuator actuator) const {
+  if (actuator == Actuator::Heater) return heater_.on;
+  if (actuator == Actuator::Fan) return fan_.on;
+  return false;
+}
+
 void ClimateController::command(Actuator actuator, bool on, Clock::time_point now) {
+  if (actuator == Actuator::Light) return;  // the coop light is not a climate device
   Channel& channel = actuator == Actuator::Heater ? heater_ : fan_;
   Channel& other = actuator == Actuator::Heater ? fan_ : heater_;
   if (on) {

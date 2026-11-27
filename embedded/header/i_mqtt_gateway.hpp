@@ -22,5 +22,6 @@ class IMqttGateway {
   // received since the last call.
   virtual std::vector<ActuatorCommand> step(Clock::time_point now) = 0;
   virtual void publishTemperature(double celsius) = 0;
-  virtual void publishLight(double lux) = 0;
+  virtual void publishLux(double lux) = 0;
+  virtual void publishActuatorState(Actuator actuator, bool on) = 0;
 };

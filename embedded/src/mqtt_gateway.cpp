@@ -36,7 +36,8 @@ bool MqttGateway::ensureConnected(Clock::time_point now) {
 
 std::vector<ActuatorCommand> MqttGateway::step(Clock::time_point now) {
   if (ensureConnected(now) && !subscribed_) {
-    subscribed_ = client_->subscribe(topics_.heaterSet) && client_->subscribe(topics_.fanSet);
+    subscribed_ = client_->subscribe(topics_.heaterSet) && client_->subscribe(topics_.fanSet) &&
+                  client_->subscribe(topics_.lightSet);
     if (!subscribed_) std::cerr << "MQTT subscribe failed" << std::endl;
   }
   std::lock_guard<std::mutex> lock(mutex_);
@@ -47,7 +48,14 @@ void MqttGateway::publishTemperature(double celsius) {
   client_->publish(topics_.temperature, format(celsius));
 }
 
-void MqttGateway::publishLight(double lux) { client_->publish(topics_.light, format(lux)); }
+void MqttGateway::publishLux(double lux) { client_->publish(topics_.lux, format(lux)); }
+
+void MqttGateway::publishActuatorState(Actuator actuator, bool on) {
+  const std::string& topic = actuator == Actuator::Heater ? topics_.heaterState
+                             : actuator == Actuator::Fan  ? topics_.fanState
+                                                          : topics_.lightState;
+  client_->publish(topic, on ? "ON" : "OFF");
+}
 
 void MqttGateway::onMessage(const std::string& topic, const std::string& payload) {
   Actuator actuator;
@@ -55,6 +63,8 @@ void MqttGateway::onMessage(const std::string& topic, const std::string& payload
     actuator = Actuator::Heater;
   } else if (topic == topics_.fanSet) {
     actuator = Actuator::Fan;
+  } else if (topic == topics_.lightSet) {
+    actuator = Actuator::Light;
   } else {
     return;
   }
