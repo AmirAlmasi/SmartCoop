@@ -25,14 +25,16 @@ void SmartCoop::step(Clock::time_point now) {
   if (!lastHandOff_) lastHandOff_ = now;
 
   for (const auto& command : mqtt_->step(now)) apply(command, now);
+  recordSwitches();
 
   recordTemperature(climate_->step(now));
+  recordSwitches();
 
   const bool heaterOn = climate_->isOn(Actuator::Heater);
   const bool fanOn = climate_->isOn(Actuator::Fan);
-  recordActuator("heater", heaterOn, heaterWasOn_);
-  recordActuator("fan", fanOn, fanWasOn_);
-  recordActuator("led", ledOn_, ledWasOn_);
+  db_->setValue("heater_on", heaterOn ? 1 : 0);
+  db_->setValue("fan_on", fanOn ? 1 : 0);
+  db_->setValue("led_on", ledOn_ ? 1 : 0);
   mqtt_->publishActuatorState(Actuator::Heater, heaterOn);
   mqtt_->publishActuatorState(Actuator::Fan, fanOn);
   mqtt_->publishActuatorState(Actuator::Light, ledOn_);
@@ -62,10 +64,16 @@ void SmartCoop::apply(const ActuatorCommand& command, Clock::time_point now) {
   std::cout << "LED " << (ledOn_ ? "ON" : "OFF") << std::endl;
 }
 
-void SmartCoop::recordActuator(const std::string& name, bool on, bool& previous) {
-  db_->setValue(name + "_on", on ? 1 : 0);
-  if (on != previous) db_->setValue(name + "_switched", on ? 1 : 0);
-  previous = on;
+void SmartCoop::recordSwitches() {
+  const struct { const char* name; bool on; bool& previous; } devices[] = {
+      {"heater", climate_->isOn(Actuator::Heater), heaterWasOn_},
+      {"fan", climate_->isOn(Actuator::Fan), fanWasOn_},
+      {"led", ledOn_, ledWasOn_}};
+  for (const auto& d : devices) {
+    if (d.on == d.previous) continue;
+    db_->setValue(std::string(d.name) + "_switched", d.on ? 1 : 0);
+    d.previous = d.on;
+  }
 }
 
 void SmartCoop::recordTemperature(const std::optional<double>& temperature) {
@@ -106,6 +114,20 @@ void SmartCoop::handOffWhenDue(Clock::time_point now) {
   }
 }
 
+void SmartCoop::flushDatabase() noexcept {
+  try {
+    if (upload_.valid()) upload_.get();
+  } catch (const std::exception& e) {
+    std::cerr << "Database upload failed: " << e.what() << std::endl;
+  }
+  try {
+    auto last = db_->handOff();
+    if (last.valid()) last.get();
+  } catch (const std::exception& e) {
+    std::cerr << "Final database upload failed: " << e.what() << std::endl;
+  }
+}
+
 void SmartCoop::shutdown() noexcept {
   try {
     gpio_->setLed(false);
@@ -119,6 +141,12 @@ void SmartCoop::shutdown() noexcept {
   } catch (const std::exception& e) {
     std::cerr << "Climate shutdown failed: " << e.what() << std::endl;
   }
+  try {
+    recordSwitches();
+  } catch (const std::exception& e) {
+    std::cerr << "Recording the switch-off failed: " << e.what() << std::endl;
+  }
+  flushDatabase();
 }
 
 void SmartCoop::run(const std::atomic<bool>& keepRunning) {
