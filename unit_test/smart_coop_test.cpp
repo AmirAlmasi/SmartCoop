@@ -1,6 +1,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <deque>
 #include <functional>
@@ -172,4 +173,40 @@ TEST_F(SmartCoopTest, BuffersNoTemperatureWhenTheSensorCouldNotBeRead) {
   EXPECT_CALL(*climate_, step(_)).WillRepeatedly(Return(std::nullopt));
 
   coop_->step(t0);
+}
+
+TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplicitly) {
+  std::atomic<bool> keepRunning{true};
+  InSequence seq;
+  EXPECT_CALL(*gpio_, setLed(true)).WillOnce([&](bool) { keepRunning = false; });  // Ctrl+C
+  EXPECT_CALL(*db_, setValue("led", 1));
+  EXPECT_CALL(*climate_, step(_));
+  EXPECT_CALL(*gpio_, setLed(false));
+  EXPECT_CALL(*climate_, shutdown());
+
+  coop_->run(keepRunning);
+}
+
+TEST_F(SmartCoopTest, ActuatorsAreSwitchedOffEvenWhenTheLoopEndsWithAnError) {
+  std::atomic<bool> keepRunning{true};
+  InSequence seq;
+  EXPECT_CALL(*gpio_, setLed(true));
+  EXPECT_CALL(*db_, setValue("led", 1));
+  EXPECT_CALL(*climate_, step(_)).WillOnce([](SmartCoop::Clock::time_point) -> std::optional<double> {
+    throw std::runtime_error("sensor exploded");
+  });
+  EXPECT_CALL(*gpio_, setLed(false));
+  EXPECT_CALL(*climate_, shutdown());
+
+  EXPECT_THROW(coop_->run(keepRunning), std::runtime_error);
+}
+
+TEST_F(SmartCoopTest, TheHeaterAndFanAreStillSwitchedOffWhenTheLedCannotBe) {
+  std::atomic<bool> keepRunning{false};  // stopped before the first step
+  EXPECT_CALL(*gpio_, setLed(false)).WillOnce([](bool) { throw std::runtime_error("gpio gone"); });
+  EXPECT_CALL(*climate_, shutdown());
+
+  ::testing::internal::CaptureStderr();
+  coop_->run(keepRunning);
+  EXPECT_THAT(::testing::internal::GetCapturedStderr(), HasSubstr("LED switch-off failed"));
 }

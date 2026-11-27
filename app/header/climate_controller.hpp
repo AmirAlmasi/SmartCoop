@@ -23,6 +23,7 @@ class ClimateController : public IClimateController {
                     std::unique_ptr<IRelay> fan, Limits limits);
 
   std::optional<double> step(Clock::time_point now) override;
+  void shutdown() override;
 
  private:
   struct Channel {

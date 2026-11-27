@@ -117,7 +117,11 @@ Climate control (ClimateController, called by SmartCoop::step every 1 s)
 - Dht11Sensor touches the hardware at most every 2 s (faster reads mostly fail) and returns the
   last good value for up to 10 s; after that reads fail. Retrying every 100 ms or reading every
   1 s gave about 20-35 % success on this Pi, 2 s spacing gives reliable readings.
-- SIGINT/SIGTERM stop the loop so the destructors switch the LED, heater and fan off.
+- SIGINT/SIGTERM stop the loop (checked every 50 ms). run() then ALWAYS (also after an exception)
+  calls shutdown(): LED setLed(false) and IClimateController::shutdown(), which writes the off
+  level to the heater and the fan relay explicitly. Each step is guarded so one failure does not
+  skip the others. The Relay/GpioHandler destructors still switch off as a second layer. SIGKILL
+  or a power cut cannot run any code: the pins then fall back to input+pull-down (relays off).
 - Tests: ClimateController (mock sensor + 2 mock relays, explicit time points), Relay (MockLgpio,
   incl. low-trigger), SmartCoop (mock climate). Dht11Sensor and Factory are untested (hardware).
 - tools/: dht11_read, fan_test, heater_test are standalone hardware checks built by CMake.

@@ -124,3 +124,21 @@ TEST_F(ClimateControllerTest, ARunningDeviceStillStopsOnTimeWhenTheSensorFails) 
   EXPECT_CALL(*heater_, setOn(false));
   step(5s, std::nullopt);  // bounded run time: no reading needed to stop it
 }
+
+TEST_F(ClimateControllerTest, ShutdownSwitchesBothDevicesOffEvenWhenNeitherIsRunning) {
+  EXPECT_CALL(*heater_, setOn(false)).Times(1);
+  EXPECT_CALL(*fan_, setOn(false)).Times(1);
+  controller_->shutdown();
+}
+
+TEST_F(ClimateControllerTest, ShutdownStopsARunningHeaterAndStartsNothingAfterwards) {
+  EXPECT_CALL(*heater_, setOn(true));
+  step(0s, 23.0);
+
+  EXPECT_CALL(*heater_, setOn(false)).Times(1);
+  EXPECT_CALL(*fan_, setOn(false)).Times(1);
+  controller_->shutdown();
+
+  EXPECT_CALL(*heater_, setOn(true));  // the controller knows it is off: a cold reading restarts it
+  step(1s, 23.0);
+}

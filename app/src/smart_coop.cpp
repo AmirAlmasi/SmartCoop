@@ -7,6 +7,7 @@
 
 namespace {
 constexpr std::chrono::seconds LOOP_PERIOD{1};
+constexpr std::chrono::milliseconds STOP_POLL{50};
 }
 
 SmartCoop::SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
@@ -43,9 +44,32 @@ void SmartCoop::step(Clock::time_point now) {
   }
 }
 
+void SmartCoop::shutdown() noexcept {
+  try {
+    gpio_->setLed(false);
+    ledOn_ = false;
+    std::cout << "LED OFF" << std::endl;
+  } catch (const std::exception& e) {
+    std::cerr << "LED switch-off failed: " << e.what() << std::endl;
+  }
+  try {
+    climate_->shutdown();
+  } catch (const std::exception& e) {
+    std::cerr << "Climate shutdown failed: " << e.what() << std::endl;
+  }
+}
+
 void SmartCoop::run(const std::atomic<bool>& keepRunning) {
+  // Runs on every way out of the loop: a stop request or an exception.
+  struct ShutdownGuard {
+    SmartCoop& coop;
+    ~ShutdownGuard() { coop.shutdown(); }
+  } guard{*this};
+
   while (keepRunning) {
     step(Clock::now());
-    std::this_thread::sleep_for(LOOP_PERIOD);
+    // Sleep in short slices so a stop request is noticed quickly.
+    const auto wakeAt = Clock::now() + LOOP_PERIOD;
+    while (keepRunning && Clock::now() < wakeAt) std::this_thread::sleep_for(STOP_POLL);
   }
 }

@@ -52,3 +52,15 @@ void ClimateController::switchOff(Channel& channel) {
   channel.on = false;
   std::cout << channel.name << " OFF" << std::endl;
 }
+
+void ClimateController::shutdown() {
+  for (Channel* channel : {&heater_, &fan_}) {
+    try {
+      channel->relay->setOn(false);
+    } catch (const std::exception& e) {
+      std::cerr << channel->name << " switch-off failed: " << e.what() << std::endl;
+    }
+    channel->on = false;
+  }
+  std::cout << "Heater OFF, Fan OFF" << std::endl;
+}
