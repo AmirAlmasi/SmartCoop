@@ -221,3 +221,80 @@ journalctl -u smart-coop.service -f
 If a manually started `smart_coop` process is already using the GPIO pins, stop it before starting the systemd service. The service should be the only process that owns the production GPIO pins.
 
 The unit file is `systemd/smart-coop.service`; its main reliability settings are `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, and `RestartSec=5s`.
+
+
+### Managing the Service
+
+Disable automatic startup while leaving the unit installed:
+
+```bash
+sudo systemctl disable smart-coop.service
+```
+
+Stop it immediately:
+
+```bash
+sudo systemctl stop smart-coop.service
+```
+
+Disable and stop it together:
+
+```bash
+sudo systemctl disable --now smart-coop.service
+```
+
+To prevent manual or dependency-based starts entirely, mask the unit:
+
+```bash
+sudo systemctl mask smart-coop.service
+```
+
+Undo the mask and make it start automatically at boot again:
+
+```bash
+sudo systemctl unmask smart-coop.service
+sudo systemctl enable --now smart-coop.service
+```
+
+`disable` controls boot-time activation; `mask` is stronger and blocks all starts until the unit is unmasked.
+
+### Viewing and Following Logs
+
+A systemd service does not normally print into the SSH terminal. Its standard output and error are captured by the journal.
+
+Follow new log lines live, equivalent to the old foreground output:
+
+```bash
+sudo journalctl -u smart-coop.service -f
+```
+
+Show recent logs and continue following:
+
+```bash
+sudo journalctl -u smart-coop.service -n 100 -f
+```
+
+Show logs from the current boot:
+
+```bash
+sudo journalctl -u smart-coop.service -b
+```
+
+Show only the latest service state and recent failure details:
+
+```bash
+systemctl status smart-coop.service
+```
+
+To run the program interactively and see its output directly, stop the systemd instance first, then run the installed binary:
+
+```bash
+sudo systemctl stop smart-coop.service
+sudo /usr/local/bin/smart_coop
+```
+
+Press `Ctrl+C` to stop the foreground process, then restore normal boot-time operation with:
+
+```bash
+sudo systemctl enable --now smart-coop.service
+```
