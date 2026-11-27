@@ -1,5 +1,6 @@
 find_package(SQLiteCpp REQUIRED)
 find_package(Threads REQUIRED)
+find_package(CURL REQUIRED)
 find_package(PahoMqttCpp REQUIRED)
 
 # Everything that does not need the hardware library: unit tests link this.
@@ -14,7 +15,7 @@ add_library(smart_coop_core STATIC
   src/relay.cpp
   src/smart_coop.cpp)
 target_include_directories(smart_coop_core PUBLIC header)
-target_link_libraries(smart_coop_core PUBLIC SQLiteCpp Threads::Threads PahoMqttCpp::paho-mqttpp3)
+target_link_libraries(smart_coop_core PUBLIC SQLiteCpp Threads::Threads PahoMqttCpp::paho-mqttpp3 CURL::libcurl)
 
 # Production only: the real hardware classes and the factory that wires the real objects.
 add_library(smart_coop_platform STATIC

@@ -10,6 +10,7 @@ add_executable(coop_unit_tests
   linux_system_metrics_test.cpp
   mqtt_gateway_test.cpp
   paho_mqtt_client_test.cpp
+  file_sender_test.cpp
   relay_test.cpp
   climate_controller_test.cpp
   database_handler_test.cpp
