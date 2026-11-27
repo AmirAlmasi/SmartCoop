@@ -186,3 +186,38 @@ Unit tests link strictly against smart\_coop\_core, requiring no Raspberry Pi ha
 * **Configuration:** Pin numbers, intervals, and buffer capacities are currently compile-time constants in factory.cpp (a runtime configuration object is planned).
 * **Working Directory Paths:** DATABASE\_PATH is relative to the working directory; configure an explicit working directory or absolute path when deploying as a systemd service.
 
+
+## systemd Deployment and Watchdog
+
+The production binary can be installed and started by systemd. The CMake install rules install:
+
+- `/usr/local/bin/smart_coop` — the same binary built by the `smart_coop` target.
+- `/usr/local/lib/systemd/system/smart-coop.service` — the service unit.
+
+The service uses `Type=notify`. The application sends `READY=1` after startup and sends a `WATCHDOG=1` heartbeat during every one-second control-loop iteration. The unit has a 15-second watchdog timeout. A hung process is restarted, as are processes that crash or exit due to a failure; a clean exit is not restarted.
+
+Build, install, and enable the service on the Raspberry Pi:
+
+```bash
+cd ~/SmartCoop
+git switch amir/systemd_watchdog
+git pull --ff-only origin amir/systemd_watchdog
+cmake -S . -B build
+cmake --build build -j2
+cd build
+sudo make install
+sudo systemctl daemon-reload
+sudo systemctl enable --now smart-coop.service
+```
+
+The service stores its working database under `/var/lib/smartcoop` using systemd's `StateDirectory` support. Check the service and follow its logs with:
+
+```bash
+systemctl status smart-coop.service
+systemctl is-enabled smart-coop.service
+journalctl -u smart-coop.service -f
+```
+
+If a manually started `smart_coop` process is already using the GPIO pins, stop it before starting the systemd service. The service should be the only process that owns the production GPIO pins.
+
+The unit file is `systemd/smart-coop.service`; its main reliability settings are `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, and `RestartSec=5s`.

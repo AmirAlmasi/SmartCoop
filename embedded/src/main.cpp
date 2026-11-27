@@ -6,6 +6,7 @@
 #include <curl/curl.h>
 
 #include "factory.hpp"
+#include "systemd_watchdog.hpp"
 
 namespace {
 std::atomic<bool> keepRunning{true};
