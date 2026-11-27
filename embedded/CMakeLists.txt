@@ -10,6 +10,7 @@ add_library(smart_coop_core STATIC
   src/gpio_handler.cpp
   src/mqtt_gateway.cpp
   src/paho_mqtt_client.cpp
+  src/linux_system_metrics.cpp
   src/relay.cpp
   src/smart_coop.cpp)
 target_include_directories(smart_coop_core PUBLIC header)

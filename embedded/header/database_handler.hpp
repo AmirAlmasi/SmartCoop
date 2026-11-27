@@ -20,7 +20,7 @@ class DatabaseHandler : public IDatabaseHandler {
  public:
   DatabaseHandler(std::string path, std::unique_ptr<IFileSender> sender);
 
-  void setValue(const std::string& name, int value) override;
+  void setValue(const std::string& name, double value) override;
   std::future<void> handOff() override;
 
   std::size_t pendingCount() const;
@@ -28,7 +28,7 @@ class DatabaseHandler : public IDatabaseHandler {
  private:
   struct Update {
     std::string name;
-    int value;
+    double value;
     std::int64_t recordedAtMs;  // when setValue() was called
   };
 

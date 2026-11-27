@@ -6,6 +6,6 @@
 
 class MockDatabaseHandler : public IDatabaseHandler {
  public:
-  MOCK_METHOD(void, setValue, (const std::string& name, int value), (override));
+  MOCK_METHOD(void, setValue, (const std::string& name, double value), (override));
   MOCK_METHOD(std::future<void>, handOff, (), (override));
 };

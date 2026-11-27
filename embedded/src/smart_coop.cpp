@@ -1,6 +1,5 @@
 #include "smart_coop.hpp"
 
-#include <cmath>
 #include <iostream>
 #include <thread>
 #include <utility>
@@ -11,58 +10,49 @@ constexpr std::chrono::milliseconds STOP_POLL{50};
 }
 
 SmartCoop::SmartCoop(std::unique_ptr<IGpioHandler> gpio, std::unique_ptr<IDatabaseHandler> db,
-                     std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light, std::unique_ptr<IMqttGateway> mqtt,
-                     std::chrono::seconds lightInterval, std::chrono::seconds uploadInterval)
+                     std::unique_ptr<IClimateController> climate, std::unique_ptr<ILightSensor> light,
+                     std::unique_ptr<IMqttGateway> mqtt, std::unique_ptr<ISystemMetrics> metrics,
+                     Intervals intervals)
     : gpio_(std::move(gpio)),
       db_(std::move(db)),
       climate_(std::move(climate)),
       light_(std::move(light)),
       mqtt_(std::move(mqtt)),
-      lightInterval_(lightInterval),
-      uploadInterval_(uploadInterval) {}
+      metrics_(std::move(metrics)),
+      intervals_(intervals) {}
 
 void SmartCoop::step(Clock::time_point now) {
   if (!lastHandOff_) lastHandOff_ = now;
 
   for (const auto& command : mqtt_->step(now)) apply(command, now);
 
-  db_->setValue("led", ledOn_ ? 1 : 0);
+  recordTemperature(climate_->step(now));
 
-  if (const auto temperature = climate_->step(now)) {
-    db_->setValue("temperature_x10", static_cast<int>(std::lround(*temperature * 10)));
-    std::cout << "Temperature " << *temperature << " C" << std::endl;
-    mqtt_->publishTemperature(*temperature);
-  }
-
-  mqtt_->publishActuatorState(Actuator::Heater, climate_->isOn(Actuator::Heater));
-  mqtt_->publishActuatorState(Actuator::Fan, climate_->isOn(Actuator::Fan));
+  const bool heaterOn = climate_->isOn(Actuator::Heater);
+  const bool fanOn = climate_->isOn(Actuator::Fan);
+  recordActuator("heater", heaterOn, heaterWasOn_);
+  recordActuator("fan", fanOn, fanWasOn_);
+  recordActuator("led", ledOn_, ledWasOn_);
+  mqtt_->publishActuatorState(Actuator::Heater, heaterOn);
+  mqtt_->publishActuatorState(Actuator::Fan, fanOn);
   mqtt_->publishActuatorState(Actuator::Light, ledOn_);
 
-  if (!lastLightRead_ || now - *lastLightRead_ >= lightInterval_) {
+  if (!lastLightRead_ || now - *lastLightRead_ >= intervals_.light) {
     lastLightRead_ = now;
-    if (const auto lux = light_->readLux()) {
-      db_->setValue("lux", static_cast<int>(std::lround(*lux)));
-      std::cout << "Light " << *lux << " lux" << std::endl;
-      mqtt_->publishLux(*lux);
-    } else {
-      std::cerr << "Light read failed" << std::endl;
-    }
+    readLight();
   }
-
-  if (upload_.valid() && upload_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    try {
-      upload_.get();
-    } catch (const std::exception& e) {
-      std::cerr << "Database upload failed: " << e.what() << std::endl;
-    }
+  if (!lastMetrics_ || now - *lastMetrics_ >= intervals_.metrics) {
+    lastMetrics_ = now;
+    recordMetrics();
   }
-  if (!upload_.valid() && now - *lastHandOff_ >= uploadInterval_) {
-    upload_ = db_->handOff();
-    lastHandOff_ = now;
-  }
+  handOffWhenDue(now);
 }
 
 void SmartCoop::apply(const ActuatorCommand& command, Clock::time_point now) {
+  const char* name = command.actuator == Actuator::Heater ? "cmd_heater"
+                     : command.actuator == Actuator::Fan  ? "cmd_fan"
+                                                          : "cmd_led";
+  db_->setValue(name, command.on ? 1 : 0);
   if (command.actuator != Actuator::Light) {
     climate_->command(command.actuator, command.on, now);
     return;
@@ -70,6 +60,50 @@ void SmartCoop::apply(const ActuatorCommand& command, Clock::time_point now) {
   gpio_->setLed(command.on);
   ledOn_ = command.on;
   std::cout << "LED " << (ledOn_ ? "ON" : "OFF") << std::endl;
+}
+
+void SmartCoop::recordActuator(const std::string& name, bool on, bool& previous) {
+  db_->setValue(name + "_on", on ? 1 : 0);
+  if (on != previous) db_->setValue(name + "_switched", on ? 1 : 0);
+  previous = on;
+}
+
+void SmartCoop::recordTemperature(const std::optional<double>& temperature) {
+  db_->setValue("temperature_read_ok", temperature ? 1 : 0);
+  if (!temperature) return;
+  db_->setValue("temperature_c", *temperature);
+  std::cout << "Temperature " << *temperature << " C" << std::endl;
+  mqtt_->publishTemperature(*temperature);
+}
+
+void SmartCoop::readLight() {
+  const auto lux = light_->readLux();
+  db_->setValue("lux_read_ok", lux ? 1 : 0);
+  if (!lux) {
+    std::cerr << "Light read failed" << std::endl;
+    return;
+  }
+  db_->setValue("lux", *lux);
+  std::cout << "Light " << *lux << " lux" << std::endl;
+  mqtt_->publishLux(*lux);
+}
+
+void SmartCoop::recordMetrics() {
+  for (const Metric& metric : metrics_->read()) db_->setValue(metric.name, metric.value);
+}
+
+void SmartCoop::handOffWhenDue(Clock::time_point now) {
+  if (upload_.valid() && upload_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    try {
+      upload_.get();
+    } catch (const std::exception& e) {
+      std::cerr << "Database upload failed: " << e.what() << std::endl;
+    }
+  }
+  if (!upload_.valid() && now - *lastHandOff_ >= intervals_.upload) {
+    upload_ = db_->handOff();
+    lastHandOff_ = now;
+  }
 }
 
 void SmartCoop::shutdown() noexcept {

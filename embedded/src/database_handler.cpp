@@ -35,7 +35,7 @@ DatabaseHandler::DatabaseHandler(std::string path, std::unique_ptr<IFileSender> 
   pending_.reserve(PENDING_RESERVE);
 }
 
-void DatabaseHandler::setValue(const std::string& name, int value) {
+void DatabaseHandler::setValue(const std::string& name, double value) {
   const auto now = std::chrono::system_clock::now().time_since_epoch();
   const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
   std::lock_guard<std::mutex> lock(pendingMutex_);
@@ -67,7 +67,7 @@ std::future<void> DatabaseHandler::handOff() {
 void DatabaseHandler::write(const std::vector<Update>& batch) {
   std::lock_guard<std::mutex> lock(fileMutex_);
   SQLite::Database db(path_, SQLite::OPEN_READWRITE | SQLite::OPEN_CREATE, BUSY_TIMEOUT_MS);
-  db.exec("CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, value INTEGER, recorded_at_ms INTEGER)");
+  db.exec("CREATE TABLE IF NOT EXISTS test (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, value REAL, recorded_at_ms INTEGER)");
 
   SQLite::Transaction transaction(db);
   SQLite::Statement stmt(db, "INSERT INTO test (name, value, recorded_at_ms) VALUES (?, ?, ?)");

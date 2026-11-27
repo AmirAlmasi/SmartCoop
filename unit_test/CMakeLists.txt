@@ -7,6 +7,7 @@ enable_testing()
 add_executable(coop_unit_tests
   sum_test.cpp
   gpio_handler_test.cpp
+  linux_system_metrics_test.cpp
   mqtt_gateway_test.cpp
   paho_mqtt_client_test.cpp
   relay_test.cpp
