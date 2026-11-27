@@ -136,20 +136,22 @@ IMqttClient / PahoMqttClient   thin wrapper around Eclipse Paho C++ (QoS 1, auto
 IMqttGateway / MqttGateway     the coop's side: connects (retry every 5 s), subscribes, publishes
                                readings and queues received commands. SmartCoop::step() calls
                                gateway->step(now) first and applies the returned commands.
-Topics (placeholders, set in factory.cpp, MQTT_TOPICS):
-  smartcoop/sensors/temperature       published on every successful temperature read, e.g. "24.3"
-  smartcoop/sensors/lux               published every light read (LIGHT_INTERVAL), e.g. "10.8"
-  smartcoop/actuators/heater/set      subscribe: payload "ON" / "OFF" (anything else is ignored)
-  smartcoop/actuators/fan/set         subscribe: payload "ON" / "OFF"
-  smartcoop/actuators/light/set       subscribe: payload "ON" / "OFF" (the status LED is the coop light)
-  smartcoop/actuators/heater/state    published every step: "ON" / "OFF"
-  smartcoop/actuators/fan/state       published every step: "ON" / "OFF"
-  smartcoop/actuators/light/state     published every step: "ON" / "OFF"
+Topics (shared with server/server.py, set in factory.cpp, MQTT_TOPICS):
+  sensors/temp                        published on every successful temperature read, e.g. "24.3"
+  sensors/lux                         published every light read (LIGHT_INTERVAL), e.g. "10.8"
+  actuators/heater                    subscribe: payload "ON" / "OFF" (anything else is ignored)
+  actuators/fan                       subscribe: payload "ON" / "OFF"
+  actuators/led                       subscribe: payload "ON" / "OFF" (the status LED is the coop light)
+  actuators/heater/state              published every step: "ON" / "OFF"
+  actuators/fan/state                 published every step: "ON" / "OFF"
+  actuators/led/state                 published every step: "ON" / "OFF"
+The FastAPI server subscribes to sensors/# and actuators/+/state; POST /control/{device}/{state}
+publishes commands to actuators/{heater,fan,led}. Its /status endpoint reports confirmed state.
 Manual control (IClimateController::command): ON keeps the device on until an OFF command and
 switches the other device off first; automatic control ignores a manually started device. OFF
 stops it and hands it back to automatic control. Shutdown clears both.
 Messages arrive on Paho's thread; they are queued and only applied from the main loop.
 Broker: tcp://127.0.0.1:1883 (MQTT_URI). Needs apt packages libpaho-mqttpp-dev, libpaho-mqtt-dev, libssl-dev.
 Tool: build/tools/mqtt_echo (subscribe, publish, receive).
-The LED no longer blinks: it is an actuator (Actuator::Light) that is off until a light/set
+The LED no longer blinks: it is an actuator (Actuator::Light) that is off until an actuators/led
 command arrives; SmartCoop drives it directly, heater/fan commands go to the ClimateController.

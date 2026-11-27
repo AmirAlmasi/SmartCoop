@@ -286,6 +286,17 @@ TEST_F(SmartCoopTest, WhenTheLoopIsStoppedTheLedHeaterAndFanAreSwitchedOffExplic
   coop_->run(keepRunning);
 }
 
+TEST_F(SmartCoopTest, PublishesTheFinalOffStatesAtShutdown) {
+  std::atomic<bool> keepRunning{false};
+  allowAnyActivity();
+  EXPECT_CALL(*db_, handOff()).WillRepeatedly([] { return std::future<void>{}; });
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Heater, false)).Times(1);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Fan, false)).Times(1);
+  EXPECT_CALL(*mqtt_, publishActuatorState(Actuator::Light, false)).Times(1);
+
+  coop_->run(keepRunning);
+}
+
 TEST_F(SmartCoopTest, ActuatorsAreSwitchedOffEvenWhenTheLoopEndsWithAnError) {
   std::atomic<bool> keepRunning{true};
   allowAnyActivity();
