@@ -13,7 +13,8 @@ add_library(smart_coop_core STATIC
   src/paho_mqtt_client.cpp
   src/linux_system_metrics.cpp
   src/relay.cpp
-  src/smart_coop.cpp)
+  src/smart_coop.cpp
+  src/systemd_watchdog.cpp)
 target_include_directories(smart_coop_core PUBLIC header)
 target_link_libraries(smart_coop_core PUBLIC SQLiteCpp Threads::Threads PahoMqttCpp::paho-mqttpp3 CURL::libcurl)
 
@@ -27,3 +28,7 @@ target_link_libraries(smart_coop_platform PUBLIC smart_coop_core lgpio)
 
 add_executable(smart_coop src/main.cpp)
 target_link_libraries(smart_coop PRIVATE smart_coop_platform)
+
+install(TARGETS smart_coop RUNTIME DESTINATION bin)
+install(FILES ${CMAKE_SOURCE_DIR}/systemd/smart-coop.service
+        DESTINATION lib/systemd/system)

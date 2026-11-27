@@ -1,4 +1,5 @@
 #include "smart_coop.hpp"
+#include "systemd_watchdog.hpp"
 
 #include <iostream>
 #include <thread>
@@ -176,8 +177,10 @@ void SmartCoop::run(const std::atomic<bool>& keepRunning) {
     ~ShutdownGuard() { coop.shutdown(); }
   } guard{*this};
 
+  SystemdWatchdog::ready();
   while (keepRunning) {
     step(Clock::now());
+    SystemdWatchdog::heartbeat();
     // Sleep in short slices so a stop request is noticed quickly.
     const auto wakeAt = Clock::now() + LOOP_PERIOD;
     while (keepRunning && Clock::now() < wakeAt) std::this_thread::sleep_for(STOP_POLL);

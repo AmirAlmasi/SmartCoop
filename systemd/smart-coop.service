@@ -1,0 +1,20 @@
+[Unit]
+Description=SmartCoop controller
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/local/bin/smart_coop
+WorkingDirectory=/var/lib/smartcoop
+StateDirectory=smartcoop
+Restart=on-failure
+RestartSec=5s
+WatchdogSec=15s
+TimeoutStopSec=30s
+KillSignal=SIGTERM
+OOMPolicy=stop
+
+[Install]
+WantedBy=multi-user.target
