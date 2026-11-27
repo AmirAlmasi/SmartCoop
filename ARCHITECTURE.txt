@@ -9,8 +9,8 @@ deleted, so the app starts again with a new, empty database.
 
 Layout
 ------
-CMakeLists.txt           top level, adds app/ and unit_test/
-app/header, app/src      production code
+CMakeLists.txt           top level, adds embedded/ and unit_test/
+embedded/header, embedded/srcproduction code
   Interfaces (i_*.hpp):  ILgpio, IGpioHandler, IFileSender, IDatabaseHandler, ITemperatureSensor,
                          IRelay, IClimateController
   main.cpp               lightweight: Factory::createSmartCoop()->run(), prints exceptions
@@ -85,7 +85,7 @@ Testing approach
 Build / run (on the Pi, ~/SmartCoop)
 ------------------------------------
   mkdir -p build && cd build && cmake .. && make
-  ./app/smart_coop                    (needs GPIO17 free)
+  ./embedded/smart_coop                (needs GPIO17 free)
   ./unit_test/coop_unit_tests         (about 5 s: one test waits for the SQLite busy timeout)
 Dependencies (apt): libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev.
 

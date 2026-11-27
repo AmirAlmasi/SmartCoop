@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "../app/header/test.hpp"
+#include "../embedded/header/test.hpp"
 
 TEST(SumTest, AddsPositiveNumbers) { EXPECT_EQ(sum(2, 3), 5); }
 

@@ -11,7 +11,7 @@ add_executable(coop_unit_tests
   climate_controller_test.cpp
   database_handler_test.cpp
   smart_coop_test.cpp
-  ../app/src/test.cpp)
+  ../embedded/src/test.cpp)
 target_include_directories(coop_unit_tests PRIVATE mocks)
 target_link_libraries(coop_unit_tests PRIVATE smart_coop_core GTest::gmock_main)
 add_test(NAME unit_tests COMMAND coop_unit_tests)
