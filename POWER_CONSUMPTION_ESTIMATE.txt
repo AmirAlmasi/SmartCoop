@@ -1,0 +1,243 @@
+SmartCoop Estimated Power-Consumption Test Report
+=================================================
+
+Status
+------
+This report is an engineering estimate derived from the supplied SmartCoop service log
+and component ratings. It is not a direct electrical measurement. Commit this file as
+supporting test documentation, but do not label the current and power values as measured
+until an inline USB power meter or INA219/INA226 monitor is used.
+
+Test window
+-----------
+Host: group11
+Service: smart_coop, PID 3200
+Primary log interval: Nov 27 19:15:57 to Nov 27 20:15:00
+Elapsed wall-clock interval: 3543 seconds (59.05 minutes)
+Supply used for calculations: nominal 5.0 V
+Undervoltage checks: repeated `vcgencmd get_throttled` results were `throttled=0x0`
+
+Observed workload
+-----------------
+The log shows repeated DHT11 temperature acquisition, BH1750 light acquisition,
+periodic SQLite/file-upload work, MQTT-related runtime activity, watchdog operation,
+and fan control. The heater was not shown as ON anywhere in the supplied test log.
+
+Observed fan cycles: 22
+Observed fan ON time: 253 seconds
+Mean fan-cycle duration: 11.50 seconds
+Shortest/longest observed fan cycle: 11/12 seconds
+Approximate fan duty cycle over the full interval: 7.14%
+Approximate actuator cooldown/idle fraction: 92.86%
+
+Two short LED intervals were visible while the fan was running:
+
+  19:34:41 to 19:34:47, approximately 6 seconds
+  19:47:58 to 19:48:04, approximately 6 seconds
+
+The FileSender reported a timeout approximately every 30 seconds. These failures imply
+repeated networking and file-handling activity, but the log contains no current sensor,
+voltage sensor, CPU-utilization sample, or direct power observation.
+
+Electrical assumptions
+----------------------
+The estimates use the confirmed component ratings and a representative Raspberry Pi
+operating-current range. Replace these assumptions with measurements when available.
+
+  Raspberry Pi during service operation: 0.8 A nominal, 0.6-1.2 A range
+  Fan:                                   0.35 A at 5 V = 1.75 W
+  One energized relay channel:           approximately 0.07 A = 0.35 W
+  Heater pad:                            0.84 A at 5 V = 4.20 W
+  DHT11 + BH1750 + LED:                  approximately 0.01 A combined nominal
+
+The sensor contribution is very small relative to the Pi and actuators. SQLite, MQTT,
+and failed HTTP-upload attempts primarily change Pi CPU/network activity rather than
+adding a separate fixed electrical load.
+
+Estimated states
+----------------
+1. Cooldown / actuator-idle state
+
+The word "cooldown" in this report means the interval after Fan OFF when neither climate
+actuator is energized. The process, sensors, MQTT client, SQLite scheduling, and network
+retry logic remain active. This is not a powered-off state.
+
+  nominal current = 0.80 A Pi + 0.01 A sensors/LED/base peripherals
+                  = approximately 0.81 A
+  nominal power   = 5.0 V * 0.81 A
+                  = approximately 4.05 W
+
+Reasonable estimated range:
+
+  current: 0.61-1.21 A
+  power:   3.05-6.05 W
+
+Short SQLite, MQTT, and FileSender activity can move consumption within this range.
+
+2. Observed fan-active state
+
+  nominal current = 0.80 A Pi + 0.35 A fan + 0.07 A relay + 0.01 A sensors/LED
+                  = approximately 1.23 A
+  nominal power   = 5.0 V * 1.23 A
+                  = approximately 6.15 W
+
+Reasonable estimated range:
+
+  current: 1.03-1.63 A
+  power:   5.15-8.15 W
+
+3. Observed peak-time state
+
+The strongest observed overlap occurred when the fan and LED were ON while sensor and
+software work continued, for example at 19:34:41 and 19:47:58. The LED adds only a few
+milliamps. A simultaneous sensor sample, MQTT publication, SQLite hand-off, or upload
+retry can briefly increase Pi CPU/network demand.
+
+Best estimate for the observed peak:
+
+  current: approximately 1.25-1.30 A nominal
+  power:   approximately 6.25-6.50 W nominal
+
+Conservative operating envelope based on the assumed Pi range:
+
+  current: approximately 1.05-1.65 A
+  power:   approximately 5.25-8.25 W
+
+This is an estimated envelope, not a captured instantaneous maximum. Motor startup can
+produce a brief inrush above the fan's 0.35 A running-current rating, and the log cannot
+resolve that transient.
+
+4. Theoretical heater peak, not observed in this log
+
+Heating is the highest intended electrical state because the 4.2 W heater draws more
+than the 1.75 W fan. With mutual exclusion, the fan must be OFF.
+
+  nominal current = 0.80 A Pi + 0.84 A heater + 0.07 A relay + 0.01 A peripherals
+                  = approximately 1.72 A
+  nominal power   = 5.0 V * 1.72 A
+                  = approximately 8.60 W
+
+Estimated range:
+
+  current: 1.52-2.12 A
+  power:   7.60-10.60 W
+
+This theoretical heater state must not be reported as observed by this test because the
+supplied log contains no Heater ON event.
+
+Estimated mean consumption for the supplied log
+-----------------------------------------------
+Using 253 seconds of fan activity over 3543 seconds and treating the remaining time as
+actuator-idle/cooldown:
+
+  fan duty fraction = 253 / 3543 = 0.07141 (7.14%)
+
+  mean power = cooldown_power * cooldown_fraction
+             + fan_power * fan_fraction
+
+             = 4.05 W * 0.92859
+             + 6.15 W * 0.07141
+
+             = approximately 4.20 W
+
+Equivalent nominal mean current:
+
+  4.20 W / 5.0 V = approximately 0.84 A
+
+A reasonable uncertainty band is approximately 3.2-6.2 W because Raspberry Pi model,
+CPU load, radio state, storage activity, supply voltage, relay-board idle current, and
+power-conversion losses were not measured. The midpoint estimate of 4.20 W is useful
+for architecture and capacity planning, but it is not a calibrated measurement.
+
+Energy estimate
+---------------
+For the 0.9842-hour log window:
+
+  estimated energy = 4.20 W * 0.9842 h
+                   = approximately 4.13 Wh
+
+At the same estimated operating pattern for 24 hours:
+
+  daily energy = 4.20 W * 24 h
+               = approximately 100.8 Wh/day (0.101 kWh/day)
+
+Power-supply margin
+-------------------
+For a 5 V, 3 A supply, the nameplate maximum is 15 W.
+
+  observed nominal peak margin:
+      3.00 A - 1.30 A = approximately 1.70 A remaining
+      approximately 57% nameplate current headroom
+
+  conservative observed-envelope margin:
+      3.00 A - 1.65 A = approximately 1.35 A remaining
+      approximately 45% headroom
+
+  theoretical heater nominal margin:
+      3.00 A - 1.72 A = approximately 1.28 A remaining
+      approximately 43% headroom
+
+  theoretical heater high-estimate margin:
+      3.00 A - 2.12 A = approximately 0.88 A remaining
+      approximately 29% headroom
+
+The repeated `throttled=0x0` results provide useful evidence that the Raspberry Pi did
+not record undervoltage or throttling when those commands were run. They do not measure
+amps or watts, and they do not prove that no very short voltage dip occurred between
+checks.
+
+Behavioural findings from the log
+---------------------------------
+* Temperature was normally 24.0 C and rose to 24.1 C around each fan command.
+* Fan cycles were consistently about 11-12 seconds.
+* Fan OFF frequently followed one or more DHT11 read failures.
+* The BH1750 normally reported 3.33333 lux; it reported 2.5 lux during two logged LED
+  activations, after which LED OFF followed when illuminance returned to 3.33333 lux.
+* No heater activation was present, so the test validates fan/cooldown estimates only.
+* FileSender repeatedly timed out. Network retry power is included only within the Pi
+  workload range, not measured separately.
+* No heater/fan overlap was visible, consistent with the mutual-exclusion requirement.
+
+How to obtain measured values
+-----------------------------
+For a repository-quality measured test, place an inline USB power meter between the
+supply and Raspberry Pi, or install an INA219/INA226 on the complete 5 V input path.
+Record at least voltage, current, and power at 5-10 samples per second. A faster sampling
+rate is preferable for relay/fan startup transients.
+
+Recommended test cases:
+
+  1. Baseline: both relays OFF for 5 minutes.
+  2. Fan: fan ON for at least 60 seconds.
+  3. Heater: heater ON for at least 60 seconds with safe thermal supervision.
+  4. Software peak: force temperature, light, metrics, SQLite, MQTT, and upload work to
+     align while one actuator is ON.
+  5. Fault envelope: do not intentionally energize heater and fan together unless the
+     wiring and supply have been independently reviewed and the heater is supervised.
+
+Capture fields:
+
+  timestamp, voltage_v, current_a, power_w, fan_state, heater_state, led_state,
+  temperature_c, lux, get_throttled
+
+Acceptance checks:
+
+  * supply voltage remains above the Raspberry Pi undervoltage threshold;
+  * `vcgencmd get_throttled` remains `0x0` before and after the test;
+  * heater and fan never overlap;
+  * no unexplained reset, relay chatter, hot connector, or wiring temperature rise;
+  * measured peak remains below the supply rating with at least 20% design margin.
+
+Conclusion
+----------
+For the supplied log, the best nominal estimates are:
+
+  cooldown/idle:       0.81 A, 4.05 W
+  fan-active:          1.23 A, 6.15 W
+  observed peak:       about 1.25-1.30 A, 6.25-6.50 W
+  log-weighted mean:   about 0.84 A, 4.20 W
+  theoretical heater: 1.72 A, 8.60 W (not observed)
+
+The observed fan duty cycle was about 7.14%, and repeated `throttled=0x0` results
+show no recorded Raspberry Pi undervoltage/throttling during the checks. All ampere and
+watt values remain calculated estimates until an electrical monitor is installed.
