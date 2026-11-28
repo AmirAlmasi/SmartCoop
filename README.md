@@ -1,6 +1,6 @@
 # SmartCoop
 
-A C++20 embedded control and telemetry application designed for the Raspberry Pi (host group11). SmartCoop monitors coop environmental conditions, regulates climate via heater and fan relays, indicates system heartbeat via an LED, and buffers sensor readings into local SQLite databases for periodic batch uploads.
+A C++20 embedded control and telemetry application designed for the Raspberry Pi 4. SmartCoop monitors coop environmental conditions, regulates climate via heater and fan relays, indicates system heartbeat via an LED, and buffers sensor readings into local SQLite databases for periodic batch uploads.
 
 
 
