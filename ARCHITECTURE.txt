@@ -1,157 +1,779 @@
-SmartCoop - architecture, decisions, concerns
-=============================================
+SmartCoop - Architecture, Runtime Behaviour, Hardware, and Operational Concerns
+================================================================================
 
-Purpose
--------
-C++20 app for a Raspberry Pi (host "group11"). It drives an LED through lgpio and
-records values in a SQLite file that is periodically sent to a server and then
-deleted, so the app starts again with a new, empty database.
+Document status
+---------------
+This document describes the deployed SmartCoop edge application and the confirmed
+prototype hardware. It consolidates the C++ implementation, runtime defaults, MQTT
+contract, SQLite lifecycle, and physical wiring. Where the source and older README
+text disagree, this document follows the newer implementation behaviour described
+below.
 
-Layout
-------
-CMakeLists.txt           top level, adds embedded/ and unit_test/
-embedded/header, embedded/srcproduction code
-  Interfaces (i_*.hpp):  ILgpio, IGpioHandler, IFileSender, IDatabaseHandler, ITemperatureSensor,
-                         IRelay, IClimateController
-  main.cpp               lightweight: Factory::createSmartCoop()->run(), prints exceptions
-  factory.*              Factory: composition root. Creates the REAL objects and passes them
-                         to constructors. Config constants (LED_PIN, UPLOAD_INTERVAL 5 s,
-                         DATABASE_PATH) are at the top of factory.cpp.
-  smart_coop.*           SmartCoop(IGpioHandler, IDatabaseHandler, IClimateController, interval). run(keepRunning) loops
-                         step(now) every 1 s until SIGINT/SIGTERM; step() applies MQTT commands, buffers a value, reaps a
-                         finished upload and calls handOff() when the interval elapsed.
-  database_handler.*     DatabaseHandler(path, IFileSender): buffer + batch write + rename +
-                         send + delete. Owns the whole file life cycle.
-  file_sender.*          FileSender: STUB, upload not implemented (returns true)
-  climate_controller.*   ClimateController(ITemperatureSensor, heater IRelay, fan IRelay, limits)
-  relay.*                Relay(ILgpio, pin, activeHigh): starts OFF, OFF again on destruction
-  dht11_sensor.*         Dht11Sensor (platform only, needs hardware): DHT11 read with lgpio
-  gpio_handler.*         GpioHandler(ILgpio, pin): claims pin as output, LED off on exit
-  real_lgpio.*           RealLgpio: thin wrapper over the lgpio C API
-  test.*                 trivial sum() used by the first unit test
-CMake targets: smart_coop_core (no hardware deps), smart_coop_platform (real_lgpio + factory,
-links lgpio), smart_coop executable.
-unit_test/               GoogleTest/GoogleMock, executable "coop_unit_tests"
-  mocks/                 gmock mocks of the interfaces (MockLgpio, MockGpioHandler,
-                         MockDatabaseHandler, MockFileSender)
-
-Rule: everything except main() is a class (even stateless ones).
-Dependencies are one-way: SmartCoop -> IClimateController -> ITemperatureSensor + 2x IRelay -> ILgpio,
-SmartCoop -> IDatabaseHandler -> IFileSender, SmartCoop -> IGpioHandler
--> ILgpio. There is no circular dependency (the former DatabaseUploader, which needed the
-handler to get the file, was removed; the sender only receives a file path).
-
-Dependency injection
+1. Purpose and scope
 --------------------
-- Production: main -> Factory::createSmartCoop() builds the whole graph with real objects
-  (objects do not call the factory themselves).
-- Unit tests: the object under test is REAL, all its dependencies are mocks created with
-  StrictMock/NiceMock and moved into the constructor as std::unique_ptr (keep a raw pointer
-  to set expectations). Tests link only smart_coop_core: no lgpio, no factory.
-- No ISmartCoop interface (nothing depends on it).
+SmartCoop is a C++20 embedded control and telemetry application for a Raspberry Pi
+(host name "group11"). It performs local environmental sensing, automatic climate
+control, manual MQTT control, actuator-state reporting, in-memory telemetry buffering,
+SQLite batch creation and rotation, and systemd service supervision.
 
-Database flow
--------------
-- Database file: smartcoop_database.db (relative to the working directory).
-  Table: test (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, value INTEGER,
-  recorded_at_ms INTEGER), append-only (plain INSERT). Old schemas are not migrated.
-- setValue() only appends {name,value,recorded_at_ms} to a std::vector (reserve 500 in the
-  constructor and after every hand-off). No disk I/O.
-- handOff(): under a mutex, moves the vector out and creates a new one, then starts a one-off
-  std::async task that
-    1. write(): open/create db+table, insert the batch in one transaction, close (fileMutex_);
-    2. takeDatabase() (private): under fileMutex_, rename to
-       smartcoop_database_<YYYYMMDD_HHMMSS_mmm UTC>.db (_N on collision), release the mutex;
-       the next write creates a fresh smartcoop_database.db;
-    3. sender.send(file); the file is removed only if send() returned true. If send() throws
-       the file is kept and the exception reaches the future.
-  Returns an invalid future if nothing is buffered.
-- SmartCoop keeps ONE in-flight future, logs failures from future.get() and carries on.
-- SQLite stays in the default journal mode (no WAL): single self-contained file. Busy timeout 5 s.
+The Raspberry Pi is the edge controller. Heater and fan decisions are made locally,
+so the basic climate controller does not depend on a browser, Node-RED, MQTT consumer,
+or remote HTTP service remaining online.
 
-Testing approach
-----------------
-- GpioHandler: StrictMock<MockLgpio>. SmartCoop: mock gpio + db, driven by step(now) with
-  explicit time points (no sleeping).
-- DatabaseHandler: REAL SQLiteCpp and real temp files, MockFileSender (NiceMock) as the only
-  mock; the default action records the file content at send time (the handler deletes it
-  right after). Scenarios: buffer only, write + send + delete, timestamped name, file kept on
-  failed send / throwing send, order with repeated names, recorded_at_ms, empty hand-off,
-  new db after hand-off, usable during a slow upload, values during a hand-off go to the next
-  batch, 4x500 concurrent writes lose nothing, write errors via future, external lock,
-  same-millisecond rename collisions.
-- Not tested (need hardware): Factory, RealLgpio, SmartCoop::run().
+High-level flow:
 
-Build / run (on the Pi, ~/SmartCoop)
+  DHT11 temperature/humidity module ----+
+                                        |
+  BH1750 ambient-light sensor ----------+--> SmartCoop 1-second loop
+                                                   |
+                    +------------------------------+-----------------------+
+                    |                              |                       |
+                    v                              v                       v
+          ClimateController                 MQTT gateway           telemetry buffer
+             |         |                    /    |    \                   |
+             v         v                   read control state              v
+        fan relay  heater relay                                      SQLite batch
+             |         |                                                  |
+             v         v                                                  v
+           fan      heater pad                                      FileSender
+
+The LED on GPIO17 is a directly driven low-current status/demo actuator. In the current
+MQTT implementation it is controlled as Actuator::Light; it is not the high-power coop
+lighting load.
+
+2. Repository and software layout
+---------------------------------
+Top-level CMakeLists.txt adds the production, unit-test, and tools targets. Depending on
+the branch, the production directory may be named app/ or embedded/; the component
+roles are the same.
+
+  header/ or embedded/header/
+      Interfaces such as ILgpio, IGpioHandler, IFileSender, IDatabaseHandler,
+      ITemperatureSensor, IRelay, IClimateController, IMqttClient, and IMqttGateway.
+
+  src/ or embedded/src/
+      main.cpp
+          Small entry point. Creates the object graph with
+          Factory::createSmartCoop(), calls run(), and reports exceptions.
+
+      factory.*
+          Composition root. Creates real GPIO, sensor, relay, MQTT, database, and
+          controller objects and injects them through std::unique_ptr interfaces.
+
+      smart_coop.*
+          Owns the main execution loop, command application, scheduled acquisition,
+          state publication, telemetry buffering, upload hand-off, signal shutdown,
+          and watchdog notification.
+
+      climate_controller.*
+          Implements automatic heater/fan control, minimum run windows, manual
+          overrides, mutual exclusion, sensor-failure handling, and shutdown.
+
+      dht11_sensor.*
+          Timing-sensitive DHT11 driver using lgpio. Enforces hardware-read cooldown
+          and returns a bounded-age cached value after successful reads.
+
+      bh1750/light sensor implementation
+          Reads the BH1750 over the Raspberry Pi I2C bus and reports illuminance in
+          lux. The factory supplies it to the scheduled light path.
+
+      relay.*
+          Active-high relay abstraction. Claims the GPIO, starts OFF, changes the
+          requested state, and writes OFF again during destruction.
+
+      gpio_handler.*
+          Owns the direct GPIO LED lifecycle and returns it to OFF on shutdown.
+
+      mqtt gateway/client
+          Wraps Eclipse Paho C++; reconnects, subscribes, publishes, and moves callback
+          thread commands into a queue consumed by the main loop.
+
+      database_handler.*
+          Buffers records in RAM, writes a batch transaction to SQLite, rotates the
+          database file, invokes IFileSender, and conditionally deletes the file.
+
+      file_sender.*
+          Upload boundary. In the reviewed implementation it remains a stub returning
+          true; a real HTTP POST is therefore not demonstrated by current source docs.
+
+      real_lgpio.*
+          Thin production wrapper around the lgpio C API.
+
+  tools/
+      Standalone hardware checks such as dht11_read, fan_test, heater_test, mqtt_echo,
+      and branch-specific sensor tests.
+
+  unit_test/
+      GoogleTest/GoogleMock tests and mocks. Core tests do not require Raspberry Pi
+      hardware or lgpio.
+
+CMake targets separate hardware-independent business logic from platform code:
+
+  smart_coop_core       control/database logic used by unit tests
+  smart_coop_platform   RealLgpio, hardware drivers, Factory, platform libraries
+  smart_coop            final executable
+
+3. Dependency architecture
+---------------------------
+The dependency graph is intentionally one-way:
+
+  SmartCoop -> IClimateController
+  IClimateController -> ITemperatureSensor + heater IRelay + fan IRelay
+  IRelay -> ILgpio
+  SmartCoop -> IDatabaseHandler -> IFileSender
+  SmartCoop -> IGpioHandler -> ILgpio
+  SmartCoop -> IMqttGateway -> IMqttClient
+
+Objects do not create their own concrete dependencies. Factory is the single production
+composition root. Unit tests instantiate the real class under test and inject mocks.
+There is no ISmartCoop interface because no production component depends on SmartCoop.
+
+4. Confirmed hardware and wiring
+--------------------------------
+All GPIO numbers in this document use Broadcom (BCM) numbering. Physical header pin
+numbers are included to prevent BCM/BOARD numbering mistakes.
+
+4.1 GPIO and bus map
+
+  Function                  BCM / bus     Physical pin       Electrical role
+  ------------------------  ------------  -----------------  ---------------------------
+  DHT11 DATA                GPIO4         pin 7              single-wire digital input
+  BH1750 SDA                GPIO2/SDA1    pin 3              I2C data
+  BH1750 SCL                GPIO3/SCL1    pin 5              I2C clock
+  Fan relay IN1             GPIO18        pin 12             active-high digital output
+  Heater relay IN2          GPIO23        pin 16             active-high digital output
+  Status/demo LED           GPIO17        pin 11             direct digital output
+  DHT11 VCC                 3.3 V         pin 1 or 17        sensor power
+  Relay board DC+           5 V           pin 2              relay-board power
+  Grounds                   GND           pins 6/9/etc.      common return
+
+The confirmed BH1750 wiring follows the standard Raspberry Pi I2C-1 pins. Its ADDR
+state is treated as the normal LOW/unconnected configuration, giving address 0x23. If
+ADDR is strapped HIGH, the configured address must instead be 0x5C. Verify the live
+bus with:
+
+  i2cdetect -y 1
+
+4.2 DHT11 temperature and humidity module
+
+The DHT11 module contains a resistive relative-humidity element, an NTC temperature
+element, and internal digital conversion. It uses a timing-sensitive proprietary
+single-wire data protocol, not Linux 1-Wire/DS18B20 protocol.
+
+Wiring:
+
+  DHT11 VCC   -> Raspberry Pi 3.3 V, physical pin 1
+  DHT11 DATA  -> BCM GPIO4, physical pin 7
+  DHT11 GND   -> Raspberry Pi GND, physical pin 6
+
+The installed three-pin module normally includes a data pull-up resistor. The current
+control path uses temperature. Although the DHT11 can measure humidity, humidity must
+not be advertised as stored or published unless the driver and MQTT/database paths
+explicitly decode and expose it.
+
+Runtime behaviour:
+
+  * SmartCoop evaluates climate control once per approximately one-second loop.
+  * Dht11Sensor physically accesses the DHT11 no faster than once every 2 seconds.
+  * A successful reading may be returned from cache for up to 10 seconds.
+  * After the cached value is older than 10 seconds, the sensor reports failure.
+  * Testing found roughly 20-35% success with overly frequent reads; two-second spacing
+    was substantially more reliable on the target Pi.
+
+A one-second controller evaluation therefore does not imply a one-second physical DHT11
+transaction. Some evaluations intentionally use the latest still-valid cached value.
+
+The DHT11 is suitable for a prototype, but its accuracy and response time are coarse
+relative to a 1 C control band. The configured 24-25 C thresholds are software targets,
+not precision environmental guarantees.
+
+4.3 BH1750 ambient-light sensor
+
+The light sensor is a Rohm BH1750FVI-compatible 16-bit digital ambient-light sensor.
+It communicates over I2C and returns a digital illuminance measurement that the driver
+converts directly to lux. Unlike an LDR, it needs no Raspberry Pi analog input or ADC.
+
+Confirmed/assumed standard wiring:
+
+  BH1750 VCC   -> Raspberry Pi 3.3 V
+  BH1750 GND   -> Raspberry Pi GND
+  BH1750 SDA   -> BCM GPIO2/SDA1, physical pin 3
+  BH1750 SCL   -> BCM GPIO3/SCL1, physical pin 5
+  BH1750 ADDR  -> LOW/unconnected, address 0x23
+
+Many GY-302-style breakouts accept 3.3-5 V, but 3.3 V is the conservative Raspberry Pi
+connection unless the exact breakout schematic says otherwise. Do not apply 5 V logic
+to Raspberry Pi GPIO2/GPIO3.
+
+The device provides approximately human-eye-weighted ambient-light measurement and
+rejects common 50/60 Hz lighting noise. The application default light schedule is once
+every 5 seconds. Successful samples are expressed in lux and published on sensors/lux.
+
+The runtime fields relevant to this subsystem are:
+
+  lux_led_threshold     default 3 lux
+  light_interval_s      default 5 seconds
+
+The source must remain the authority for whether lux_led_threshold currently turns the
+LED on automatically or is only configuration/state data. The reviewed architecture
+clearly establishes manual MQTT LED control; it should not claim a high-power automatic
+coop lamp unless that branch implements it.
+
+4.4 Two-channel 5 V relay module
+
+The deployed board contains two Songle SRD-05VDC-SL-C electromechanical relays, interface
+and optocoupler circuitry, status LEDs, screw terminals, and per-channel HIGH/LOW
+trigger selectors. This is a relay module, not a bare five-terminal relay.
+
+Board specifications supplied for the prototype:
+
+  supply voltage:          5 V
+  channels:                2
+  indicated trigger:       selectable HIGH or LOW; deployed as HIGH
+  trigger current:         approximately 5 mA at module input
+  contact marking/rating:  up to 250 VAC/10 A or 30 VDC/10 A
+
+Those markings are maximum contact ratings, not a recommendation to switch mains on
+an exposed prototype. SmartCoop uses only low-voltage 5 V DC loads.
+
+Control wiring:
+
+  relay DC+  -> Raspberry Pi 5 V, physical pin 2
+  relay DC-  -> Raspberry Pi GND, physical pin 9
+  relay IN1  -> BCM GPIO18, physical pin 12, fan
+  relay IN2  -> BCM GPIO23, physical pin 16, heater
+
+Both trigger selectors are set to HIGH-level operation. The software therefore creates
+both Relay objects as active-high:
+
+  GPIO LOW   -> relay released -> NO contact open -> load OFF
+  GPIO HIGH  -> relay energized -> COM connected to NO -> load ON
+
+The installed jumper position and factory activeHigh setting must always agree. If a
+jumper is moved to LOW without changing software polarity, startup and shutdown safety
+semantics invert.
+
+4.5 Fan actuator
+
+The cooling actuator is a Sanpyl 3-wire blower for Prusa-compatible 3D printers:
+
+  model:             Sanpyl07e3p6fqmd
+  size:              50 x 50 x 15 mm
+  voltage:           5 VDC
+  current:           0.35 A
+  power:             1.75 W
+  red wire:          +5 V
+  black wire:        ground
+  white wire:        tachometer output, currently unused
+
+Load wiring:
+
+  5 V source  -> relay COM1
+  relay NO1   -> fan red
+  fan black   -> ground
+  fan white   -> disconnected and insulated
+  relay NC1   -> unused
+
+No fan power wire connects to IN1. IN1 is only the low-current command input from
+GPIO18. Because the tachometer wire is disconnected, SmartCoop cannot measure RPM or
+prove airflow. actuators/fan/state reports the commanded/relay state, not verified fan
+rotation.
+
+4.6 Heater actuator
+
+The heating actuator is one MECCANIXITY flexible polyimide heater pad:
+
+  part number:       mea250409ee002012
+  dimensions:       32 x 32 mm
+  rated voltage:    5 VDC
+  rated power:      4.2 W
+  nominal current:  4.2 W / 5 V = 0.84 A
+  listed maximum:   120 C
+  installed count:  one pad
+
+Load wiring:
+
+  5 V source    -> relay COM2
+  relay NO2     -> heater lead 1
+  heater lead 2 -> ground
+  relay NC2     -> unused
+
+The resistive pad is non-polarized. It must be bonded flat to a suitable heat-spreading
+surface or the intended heated object. The DHT11 measures ambient air, not heater-film
+surface temperature. There is no independent pad-temperature probe, current sensor,
+thermal fuse, or hardware thermostat in the confirmed design. Software control must
+not be represented as equivalent to independent overtemperature protection.
+
+4.7 LED actuator
+
+The LED is a low-current indicator/demo actuator:
+
+  BCM GPIO17 (physical pin 11) -> 220-470 ohm resistor -> LED anode
+  LED cathode -> GND
+
+It is directly driven and must always use a series resistor. It is not connected to the
+relay module. Current source behavior treats it as an MQTT-controlled Actuator::Light,
+off until commanded; older README language saying it blinks every second is obsolete.
+
+5. Electrical power and peak-state analysis
+-------------------------------------------
+The relay contacts switch power; relays do not generate or convert voltage. In this
+prototype the Pi 5 V rail supplies the relay board and, as confirmed, the 5 V fan/heater
+load path. Heater and fan are intentionally mutually exclusive.
+
+Approximate additional load while heating:
+
+  heater pad                         0.84 A
+  one energized relay coil/module   about 0.07 A
+  LED, if on                         about 0.005-0.010 A
+  sensors                            small compared with actuators
+  ---------------------------------------------------------------
+  additional edge load              about 0.92 A, plus Raspberry Pi
+
+Approximate additional load while cooling:
+
+  fan                                0.35 A
+  one energized relay coil/module   about 0.07 A
+  LED, if on                         about 0.005-0.010 A
+  ---------------------------------------------------------------
+  additional edge load              about 0.43 A, plus Raspberry Pi
+
+Fault-case load if both climate channels energize despite the invariant:
+
+  0.84 A heater + 0.35 A fan + about 0.14 A for two coils = about 1.33 A,
+  excluding the Raspberry Pi and peripherals.
+
+A correctly rated Raspberry Pi supply, short low-resistance wiring, secure terminals,
+and undervoltage monitoring are required. Check for throttling/undervoltage with the
+platform-appropriate command, commonly:
+
+  vcgencmd get_throttled
+
+Software mutual exclusion reduces normal current but cannot prevent every hardware
+fault, boot transient, wiring error, or relay contact failure. A separate fused 5 V load
+supply and independent heater thermal protection are recommended for unattended use.
+
+6. Main-loop architecture and timing
 ------------------------------------
-  mkdir -p build && cd build && cmake .. && make
-  ./embedded/smart_coop                (needs GPIO17 free)
-  ./unit_test/coop_unit_tests         (about 5 s: one test waits for the SQLite busy timeout)
-Dependencies (apt): libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev.
+SmartCoop::run() calls step(now) approximately once every second. Signal state is checked
+in shorter approximately 50 ms waits so SIGINT/SIGTERM can stop promptly. Scheduled
+subsystems compare elapsed time; not every physical device is accessed each loop.
 
-Concerns and trade-offs
------------------------
-1. Buffered data is lost on crash/power loss; a batch whose write fails is dropped.
-2. A failed send leaves the timestamped file; nothing retries it yet.
-3. The table is append-only and grows with every setValue(); recorded_at_ms is the
-   setValue() time.
-4. Overlapping hand-offs could reorder writes; SmartCoop runs one at a time.
-5. The async task captures 'this': the handler must outlive the future (SmartCoop declares
-   the future last so it is joined first).
-6. The database path is relative to the working directory; use an absolute path as a service.
-7. Interval, reserve (500) and names are constants; a config object is planned.
-8. The lock-timeout test takes ~5 s.
-9. DatabaseHandler now does writing, renaming and sending/removal (more responsibilities, but
-   no cycle and a simple interface). Factory and RealLgpio are untested (hardware).
+Conceptual step order, based on the implementation architecture:
 
-Climate control (ClimateController, called by SmartCoop::step every 1 s)
-------------------------------------------------------------------------
-- Limits in factory.cpp: 24.0-25.0 C, run time 5 s. Pins: DHT11 GPIO4, fan relay IN1 GPIO18,
-  heater relay IN2 GPIO23 (active high), LED GPIO17.
-- Every step reads the temperature. < 24: heater on for 5 s; > 25: fan on for 5 s. At the
-  deadline a device that is still needed keeps running (no switching), otherwise it is switched
-  off. In range (24..25) a running device still finishes its 5 s.
-- Heater and fan are never on together: on overshoot the running device is switched off first.
-- Failed read: nothing is started; a running device still stops at its deadline (bounded run).
-- SmartCoop buffers temperature_x10 (tenths of a degree, the db value is an int) per step.
-- Dht11Sensor touches the hardware at most every 2 s (faster reads mostly fail) and returns the
-  last good value for up to 10 s; after that reads fail. Retrying every 100 ms or reading every
-  1 s gave about 20-35 % success on this Pi, 2 s spacing gives reliable readings.
-- SIGINT/SIGTERM stop the loop (checked every 50 ms). run() then ALWAYS (also after an exception)
-  calls shutdown(): LED setLed(false) and IClimateController::shutdown(), which writes the off
-  level to the heater and the fan relay explicitly. Each step is guarded so one failure does not
-  skip the others. The Relay/GpioHandler destructors still switch off as a second layer. SIGKILL
-  or a power cut cannot run any code: the pins then fall back to input+pull-down (relays off).
-- Tests: ClimateController (mock sensor + 2 mock relays, explicit time points), Relay (MockLgpio,
-  incl. low-trigger), SmartCoop (mock climate). Dht11Sensor and Factory are untested (hardware).
-- tools/: dht11_read, fan_test, heater_test are standalone hardware checks built by CMake.
+  1. Advance MQTT gateway connection/reconnect state.
+  2. Drain queued MQTT commands received by Paho's callback thread.
+  3. Validate/apply actuator commands and configuration updates on the main thread.
+  4. Evaluate temperature and ClimateController state.
+  5. Perform due temperature/light publication and scheduled light work.
+  6. Publish heater, fan, and LED confirmed command states.
+  7. Add due metric records to the in-memory database buffer.
+  8. Inspect the single in-flight hand-off future; call get() and log failures when done.
+  9. Start DatabaseHandler::handOff() when due and no prior hand-off is active.
+ 10. Notify the systemd watchdog.
+ 11. Wait to the next loop while checking the stop signal.
 
-Status
-------
-Upload (FileSender::send) is not implemented. Nothing is committed to git yet.
+Messages are never allowed to manipulate GPIO directly from Paho's callback thread.
+They are queued and executed by the loop, serializing remote commands with automatic
+control and reducing relay races.
 
-MQTT (sensor publishing and actuator control)
----------------------------------------------
-IMqttClient / PahoMqttClient   thin wrapper around Eclipse Paho C++ (QoS 1, auto reconnect)
-IMqttGateway / MqttGateway     the coop's side: connects (retry every 5 s), subscribes, publishes
-                               readings and queues received commands. SmartCoop::step() calls
-                               gateway->step(now) first and applies the returned commands.
-Topics (shared with server/server.py, set in factory.cpp, MQTT_TOPICS):
-  sensors/temp                        published on every successful temperature read, e.g. "24.3"
-  sensors/lux                         published every light read (LIGHT_INTERVAL), e.g. "10.8"
-  actuators/heater                    subscribe: payload "ON" / "OFF" (anything else is ignored)
-  actuators/fan                       subscribe: payload "ON" / "OFF"
-  actuators/led                       subscribe: payload "ON" / "OFF" (the status LED is the coop light)
-  actuators/heater/state              published every step: "ON" / "OFF"
-  actuators/fan/state                 published every step: "ON" / "OFF"
-  actuators/led/state                 published every step: "ON" / "OFF"
-The FastAPI server subscribes to sensors/# and actuators/+/state; POST /control/{device}/{state}
-publishes commands to actuators/{heater,fan,led}. Its /status endpoint reports confirmed state.
-Manual control (IClimateController::command): ON keeps the device on until an OFF command and
-switches the other device off first; automatic control ignores a manually started device. OFF
-stops it and hands it back to automatic control. Shutdown clears both.
-Messages arrive on Paho's thread; they are queued and only applied from the main loop.
-Broker: tcp://127.0.0.1:1883 (MQTT_URI). Needs apt packages libpaho-mqttpp-dev, libpaho-mqtt-dev, libssl-dev.
-Tool: build/tools/mqtt_echo (subscribe, publish, receive).
-The LED no longer blinks: it is an actuator (Actuator::Light) that is off until an actuators/led
-command arrives; SmartCoop drives it directly, heater/fan commands go to the ClimateController.
+Default schedule:
+
+  Action                                      Default/effective period
+  ------------------------------------------  -------------------------
+  SmartCoop::step()                           about 1 second
+  MQTT state publication                     every loop
+  queued-command application                 next loop, <= about 1 s latency
+  ClimateController evaluation               every loop
+  DHT11 hardware transaction                 at most every 2 seconds
+  DHT11 valid-cache age                       up to 10 seconds
+  configured temperature sampling            2 seconds
+  BH1750 light sampling                      5 seconds
+  metrics sampling                           5 seconds
+  database hand-off/upload schedule          10 seconds runtime default
+  MQTT reconnect attempt                     every 5 seconds disconnected
+  stop-signal check                          about every 50 ms
+  systemd watchdog notification              every loop
+  systemd watchdog timeout                   15 seconds
+  automatic climate minimum run window       5 seconds
+  default manual override                    300 seconds
+
+An older compile-time UPLOAD_INTERVAL of 5 seconds appears in historical architecture
+text. Runtime configuration documents a 10-second default. The current factory/runtime
+configuration is authoritative when deploying.
+
+7. Climate-control state machine
+--------------------------------
+Default thresholds:
+
+  temp_min_c = 24.0 C
+  temp_max_c = 25.0 C
+  climate_run_time_s = 5 seconds
+
+The five-second value is a minimum evaluation/run window, not a requirement to pulse a
+needed actuator off every five seconds.
+
+7.1 Automatic states
+
+IDLE / ACCEPTABLE BAND
+
+  Condition: 24.0 C <= temperature <= 25.0 C
+  Intended outputs: heater OFF, fan OFF
+
+If an automatic run window is already active, it completes before the controller turns
+that actuator off. This avoids rapid cycling.
+
+HEATING_AUTOMATIC
+
+  Entry: temperature < 24.0 C
+  Outputs: fan OFF first, then heater ON
+
+At the deadline:
+
+  * If still below 24.0 C, heater remains ON without unnecessary relay toggling.
+  * If in range, heater switches OFF.
+  * If above 25.0 C, heater switches OFF before fan may switch ON.
+  * If no valid reading exists, heater switches OFF at the bounded deadline.
+
+COOLING_AUTOMATIC
+
+  Entry: temperature > 25.0 C
+  Outputs: heater OFF first, then fan ON
+
+At the deadline:
+
+  * If still above 25.0 C, fan remains ON without unnecessary relay toggling.
+  * If in range, fan switches OFF.
+  * If below 24.0 C, fan switches OFF before heater may switch ON.
+  * If no valid reading exists, fan switches OFF at the bounded deadline.
+
+SENSOR_UNAVAILABLE
+
+  * No new automatic heater or fan cycle starts.
+  * An already-running automatic cycle may continue only to its existing deadline.
+  * At that deadline it is stopped rather than extended using stale/invalid data.
+  * MQTT, state publication, database work, watchdog, and shutdown checks continue.
+
+7.2 Mutual exclusion invariant
+
+The intended climate outputs are limited to:
+
+  heater ON, fan OFF
+  heater OFF, fan ON
+  heater OFF, fan OFF
+
+heater ON and fan ON together is invalid. The controller switches the active device off
+before starting the opposing device. Manual commands must preserve the same ordering.
+
+7.3 Manual overrides
+
+MQTT ON places the selected climate actuator in manual override. ON uses the configured
+manual_override_s duration; ON:<positive seconds> requests a per-command duration. OFF
+stops the device immediately and returns it to automatic control. Starting heater
+manually stops fan first; starting fan manually stops heater first. Automatic logic does
+not fight an active manual override. At expiry, automatic evaluation resumes.
+
+Older code accepted only ON/OFF indefinitely. Deployment must use payloads supported by
+the exact branch; current runtime documentation specifies timed overrides.
+
+8. Peak-activity loop state
+---------------------------
+The peak logical iteration occurs when several schedules align, for example near a
+10-second boundary:
+
+  * the MQTT gateway has a queued command/config update;
+  * DHT11 hardware cooldown has elapsed and a physical read is due;
+  * BH1750's 5-second schedule is due;
+  * metrics are due;
+  * heater/fan/LED state publication is due (always);
+  * the SQLite hand-off's 10-second schedule is due;
+  * a prior future has just completed;
+  * the LED is ON;
+  * exactly one of heater or fan is ON;
+  * the watchdog heartbeat is due.
+
+Representative peak step:
+
+  1. MQTT step/reconnect and command dequeue.
+  2. Apply command/config on main thread.
+  3. Request temperature; perform hardware DHT11 transaction if cooldown permits.
+  4. Evaluate climate state and maintain mutual exclusion.
+  5. Read BH1750 and convert/publish lux.
+  6. Publish temperature if scheduled/successful.
+  7. Publish heater/fan/LED state.
+  8. Buffer due integer metrics, including temperature_x10.
+  9. Reap completed async future and log any exception.
+ 10. Move the current buffer and start asynchronous SQLite hand-off.
+ 11. Send WATCHDOG=1.
+ 12. Return without waiting for SQLite/file sending.
+
+Sensors are not “ON” actuators. Their useful states are idle, read due, transaction in
+progress, fresh value, cached value, and unavailable/stale. At peak activity both sensors
+may be read in one loop while LED and one climate actuator are ON.
+
+The highest valid actuator combination is therefore LED + heater, or LED + fan. LED +
+heater + fan is invalid because the climate relays are mutually exclusive.
+
+9. MQTT interface
+-----------------
+Broker URI:
+
+  tcp://127.0.0.1:1883
+
+The gateway uses Eclipse Paho C++, QoS 1, automatic reconnect support, and a five-second
+application retry cadence while disconnected.
+
+Published/read topics:
+
+  sensors/temp
+      Current successful temperature, textual Celsius value such as 24.3.
+
+  sensors/lux
+      Current successful BH1750 illuminance, textual lux value such as 10.8.
+
+  actuators/heater/state
+  actuators/fan/state
+  actuators/led/state
+      Published every loop as ON or OFF. These are commanded edge states. Without load
+      feedback they do not prove heat, airflow, or visible LED output.
+
+  smartcoop/config/state
+      Full accepted runtime configuration as JSON.
+
+Subscribed/control topics:
+
+  actuators/heater
+  actuators/fan
+  actuators/led
+      Payload OFF, ON, or ON:<seconds> where timed overrides are enabled.
+
+  smartcoop/config/set
+      Partial JSON configuration update. Omitted values remain unchanged.
+
+Default configuration:
+
+  {
+    "temp_min_c": 24.0,
+    "temp_max_c": 25.0,
+    "lux_led_threshold": 3,
+    "climate_run_time_s": 5,
+    "manual_override_s": 300,
+    "temperature_interval_s": 2,
+    "light_interval_s": 5,
+    "metrics_interval_s": 5,
+    "upload_interval_s": 10
+  }
+
+Validation requires positive intervals/durations and temp_min_c < temp_max_c. After a
+valid update the complete active state is published. Invalid or unknown command payloads
+are ignored/rejected according to the gateway/config parser.
+
+10. SQLite lifecycle and upload boundary
+----------------------------------------
+SmartCoop does not write every sample directly to SQLite. DatabaseHandler::setValue()
+appends a record to an in-memory std::vector:
+
+  { name, integer value, recorded_at_ms }
+
+The vector reserves 500 records initially and after hand-off. Temperature is represented
+as tenths of a degree, for example:
+
+  24.3 C -> name="temperature_x10", value=243
+
+At hand-off:
+
+  1. Under a mutex, move the active vector into a local batch and immediately install a
+     fresh empty/reserved vector.
+  2. If the batch is empty, return an invalid future and perform no file I/O.
+  3. Start a one-off std::async task.
+  4. Open/create smartcoop_database.db.
+  5. Create the table if missing.
+  6. Insert the complete batch in one SQLite transaction.
+  7. Close the database.
+  8. Under fileMutex_, rename it atomically to
+     smartcoop_database_<YYYYMMDD_HHMMSS_mmm UTC>.db, with _N on collision.
+  9. Call IFileSender::send(rotated_path).
+ 10. Delete the rotated file only when send() returns true.
+ 11. Preserve the file when send() returns false or throws; propagate exceptions through
+     the future.
+
+Schema:
+
+  CREATE TABLE test (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT,
+      value INTEGER,
+      recorded_at_ms INTEGER
+  );
+
+SQLite uses default journal mode rather than WAL and a five-second busy timeout. The
+single rotated database remains self-contained for transfer.
+
+SmartCoop owns one in-flight future. New sensor values can enter the fresh RAM buffer
+while the prior batch writes/sends. It does not intentionally start overlapping
+hand-offs, avoiding batch reorder and ambiguous ownership.
+
+Important current status: FileSender::send() is documented as a stub returning true.
+Therefore the implemented pipeline definitely creates and rotates SQLite locally, but
+the reviewed source documentation does not demonstrate a real HTTP POST. If the stub
+returns true, the rotated database is deleted as though upload succeeded. Implementing
+and testing the HTTP transfer must precede claims of reliable remote persistence.
+
+11. Shutdown, startup, and fail-safe behaviour
+----------------------------------------------
+SIGINT and SIGTERM cause the loop to exit. run() then attempts all shutdown actions,
+even if one throws:
+
+  1. Set LED OFF.
+  2. Call ClimateController::shutdown().
+  3. Explicitly write fan relay OFF.
+  4. Explicitly write heater relay OFF.
+  5. Let Relay and GpioHandler destructors write OFF again as a second layer.
+
+Signal state is checked about every 50 ms during the loop wait. SIGKILL and power loss
+cannot execute cleanup code. The design assumes released/low GPIO plus HIGH-trigger
+jumpers produces relay OFF. This must be physically verified after every wiring or
+jumper change and during Raspberry Pi boot.
+
+NO contacts ensure that a de-energized relay disconnects both loads. A welded relay
+contact is outside software control; heater safety should therefore include independent
+thermal protection for unattended operation.
+
+12. systemd deployment and watchdog
+------------------------------------
+The production service uses:
+
+  Type=notify
+  WatchdogSec=15s
+  Restart=on-failure
+  RestartSec=5s
+
+SmartCoop sends READY=1 after startup and WATCHDOG=1 during each one-second loop. A hung
+process that stops notifying is restarted. StateDirectory places the service database
+under /var/lib/smartcoop when deployed with the provided unit.
+
+Typical build/install:
+
+  cd ~/SmartCoop
+  cmake -S . -B build
+  cmake --build build -j2
+  cd build
+  sudo make install
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now smart-coop.service
+
+Diagnostics:
+
+  systemctl status smart-coop.service
+  systemctl is-enabled smart-coop.service
+  journalctl -u smart-coop.service -n 100 -f
+
+Only one production process may own the GPIO lines. Stop any foreground instance before
+starting the service.
+
+13. Testing strategy
+--------------------
+Core tests link against smart_coop_core and use injected clocks/time points rather than
+sleeping. StrictMock/NiceMock dependencies validate GPIO calls, relay polarity, climate
+transitions, mutual exclusion, command handling, and shutdown.
+
+DatabaseHandler tests use real SQLiteCpp and temporary files, with MockFileSender as the
+network boundary. Scenarios include buffering without disk I/O, batch write/send/delete,
+file retention on failed/throwing send, timestamp names, recorded times, empty hand-off,
+fresh database creation, writes during slow hand-off, concurrent writers, busy timeout,
+write errors, and same-millisecond rename collisions.
+
+Factory, RealLgpio, physical DHT11 timing, BH1750 bus operation, SmartCoop::run(), relay
+wiring, and real load behavior require target-hardware testing. Standalone tools should
+be run before enabling the full service.
+
+Recommended commissioning sequence:
+
+  1. Disconnect fan and heater load power; verify GPIO and module polarity only.
+  2. Verify both relays are OFF during boot, service stop, and application crash.
+  3. Run fan_test with only fan connected and confirm IN1/GPIO18/NO1 behavior.
+  4. Run heater_test briefly with the pad mounted; confirm IN2/GPIO23/NO2 behavior.
+  5. Run dht11_read and verify stable two-second acquisition.
+  6. Run i2cdetect -y 1 and verify BH1750 at 0x23; validate lux changes.
+  7. Confirm heater and fan never energize together during threshold transitions and
+     MQTT manual overrides.
+  8. Monitor Pi undervoltage/throttling during heating, the highest normal load.
+  9. Test graceful SIGTERM and systemd watchdog/restart behavior.
+ 10. Inspect generated SQLite data before enabling deletion after send.
+
+14. Known concerns and trade-offs
+---------------------------------
+1. RAM-buffered values are lost on crash or power failure before hand-off.
+2. A batch whose SQLite write fails is no longer in the active buffer; recovery requires
+   explicit design/testing.
+3. Failed sends preserve timestamped databases, but no automatic retry queue currently
+   drains old files.
+4. FileSender is a stub in the reviewed implementation; true HTTP delivery is not yet
+   established.
+5. The table name "test" and generic integer schema are prototype-quality and have no
+   migration/version mechanism.
+6. DATABASE_PATH is relative outside systemd StateDirectory; use an absolute path or a
+   controlled WorkingDirectory.
+7. DatabaseHandler combines buffer, persistence, rotation, sending, and deletion. This
+   simplifies ownership but gives the class several responsibilities.
+8. The async task captures handler lifetime; DatabaseHandler must outlive its future.
+9. DHT11 accuracy/response is modest for a one-degree control band.
+10. DHT11 cached data may be several seconds old while still valid by design.
+11. The fan tachometer is unused, so fan failure cannot be detected.
+12. The heater has no pad-temperature feedback, thermal fuse, or hardware thermostat.
+13. Relay state topics are command confirmations, not physical load verification.
+14. HIGH/LOW trigger jumpers can invalidate software polarity and fail-safe assumptions.
+15. Pi-supplied load power can cause undervoltage or reset if supply/cabling is weak.
+16. Software mutual exclusion does not protect against welded contacts or wiring faults.
+17. GPIO boot states and relay behaviour must be tested on the exact deployed board.
+18. The LED is a demo/status actuator, not proof of system health unless software assigns
+    and documents a health-state policy.
+19. The BH1750 address and measurement mode must match the installed breakout and driver.
+20. The main loop is approximately periodic, not hard real-time; sensor I/O, logging,
+    MQTT calls, scheduling, and CPU load can introduce jitter.
+
+15. Recommended next improvements
+---------------------------------
+Priority 1, safety and data integrity:
+
+  * Add an independent heater thermal fuse/thermostat and preferably a surface probe.
+  * Use a separately fused 5 V load supply or validated distribution rather than relying
+    on incidental header-current headroom.
+  * Replace FileSender stub with a real authenticated HTTP client and only delete after
+    verified server acknowledgement.
+  * Add startup retry scanning for retained smartcoop_database_*.db files.
+  * Persist critical samples directly or use a short SQLite transaction/WAL strategy if
+    crash-loss requirements exceed the current RAM-buffer design.
+
+Priority 2, observability:
+
+  * Connect fan tachometer through a documented 3.3 V-safe interface and publish RPM.
+  * Add heater-current or surface-temperature feedback.
+  * Record read quality, cache age, relay transitions, loop duration, upload results, and
+    retained-file count.
+  * Publish sensor health and last-success timestamps through MQTT.
+
+Priority 3, maintainability:
+
+  * Rename table test to a versioned telemetry table and add schema metadata.
+  * Document exact BH1750 continuous/one-time resolution mode.
+  * Centralize all pins, thresholds, intervals, topic names, paths, and polarity in a
+    validated runtime configuration object.
+  * Add hardware-in-the-loop tests for boot polarity, mutual exclusion, sensor failure,
+    and shutdown under load.
+
+16. Operational invariants
+--------------------------
+The following statements should remain true in every release:
+
+  * Heater and fan are never intentionally ON together.
+  * Switching direction turns the active climate actuator OFF before the opposing one ON.
+  * Invalid/stale temperature never starts a new automatic cycle.
+  * An automatic cycle has a bounded decision deadline when sensing fails.
+  * Relay trigger jumper polarity matches Factory activeHigh configuration.
+  * State publication reflects the edge controller's commanded state.
+  * GPIO is changed only from the serialized application control path, not MQTT callback.
+  * Empty database buffers create no hand-off file.
+  * A rotated database is deleted only after FileSender reports success.
+  * Shutdown attempts to turn every actuator OFF even if another shutdown action fails.
+  * The service is the sole owner of deployed GPIO lines.
