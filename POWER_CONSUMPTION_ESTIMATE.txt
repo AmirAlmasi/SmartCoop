@@ -5,8 +5,10 @@ Document purpose
 ----------------
 This report estimates SmartCoop current, power, energy use, breadboard/load current,
 and power-supply margins from the supplied service log, confirmed component ratings,
-and Raspberry Pi power figures. It is suitable for repository documentation and test
-planning.
+the implemented control logic (main branch, embedded/), and Raspberry Pi power figures.
+It is suitable for repository documentation and test planning. Section 13 maps the
+implementation (run windows, manual overrides, automatic LED, schedules) to duty cycles,
+energy per event, and worst cases.
 
 IMPORTANT: Except for component nameplate ratings and logged state durations, the
 ampere and watt values below are calculated estimates. They are not direct electrical
@@ -285,51 +287,57 @@ Using 253 seconds of fan activity over 3543 seconds:
   fan fraction:                         7.14%
   climate-idle fraction:                92.86%
 
-Using 4.05 W as nominal cooldown/service power and 6.15 W as nominal fan-active power:
+Using 4.10 W as nominal service power with both climate actuators OFF (0.80 A Pi +
+0.02 A breadboard, from the table in section 5) and 6.15 W as nominal fan-active power:
 
   mean power
-    = 4.05 W * 0.92859 + 6.15 W * 0.07141
-    = approximately 4.20 W
+    = 4.10 W * 0.92859 + 6.15 W * 0.07141
+    = 3.807 W + 0.439 W
+    = approximately 4.25 W
 
   mean current
-    = 4.20 W / 5.0 V
-    = approximately 0.84 A
+    = 4.25 W / 5.0 V
+    = approximately 0.85 A
 
 Mean supply utilization:
 
-  current utilization:                  0.84 / 3.00 = 28.0%
-  power utilization:                    4.20 / 15.00 = 28.0%
-  average remaining capacity:           approximately 72.0%
-  average remaining current:            approximately 2.16 A
-  average remaining power:              approximately 10.80 W
+  current utilization:                  0.85 / 3.00 = 28.3%
+  power utilization:                    4.25 / 15.00 = 28.3%
+  average remaining capacity:           approximately 71.7%
+  average remaining current:            approximately 2.15 A
+  average remaining power:              approximately 10.75 W
 
 Energy over the test interval:
 
-  4.20 W * 0.9842 h = approximately 4.13 Wh
+  4.246 W * 0.9842 h = approximately 4.18 Wh
 
 Projected at the same operating pattern:
 
-  hourly energy:                         4.20 Wh
-  daily energy:                        100.8 Wh/day = 0.1008 kWh/day
-  30-day energy:                         3.024 kWh/month
-  annual energy:                        36.79 kWh/year
+  hourly energy:                         4.25 Wh
+  daily energy:                        101.9 Wh/day = 0.1019 kWh/day
+  30-day energy:                         3.06 kWh/month
+  annual energy:                        37.2 kWh/year
+
+(An earlier revision of this report used 4.05 W for the idle state, which contradicted
+the 4.10 W of the state table; the figures above use 4.10 W consistently.)
 
 These projections assume the same 7.14% fan duty cycle and no heater use. Heater duty
 would increase the mean substantially. For example, each additional 10% heater duty
 adds approximately:
 
-  (8.60 W - 4.05 W) * 0.10 = 0.455 W to the mean
+  (8.60 W - 4.10 W) * 0.10 = 0.45 W to the mean
 
-Illustrative mean power with heater duty replacing idle time:
+Illustrative mean power with heater duty replacing idle time and the observed 7.14% fan
+duty kept (mean = 4.10 W + 0.0714 * 2.05 W + heater duty * 4.50 W):
 
   heater duty     estimated mean power     mean current at 5 V
-  0%              4.20 W                   0.84 A
-  10%             4.66 W                   0.93 A
-  25%             5.34 W                   1.07 A
-  50%             6.48 W                   1.30 A
+  0%              4.25 W                   0.85 A
+  10%             4.70 W                   0.94 A
+  25%             5.37 W                   1.07 A
+  50%             6.50 W                   1.30 A
 
-These examples retain the observed 7.14% fan duty and are capacity scenarios, not
-measurements.
+These examples are capacity scenarios, not measurements. Section 13 derives the duty
+cycles from the implemented control logic.
 
 8. USB peripheral effect
 ------------------------
@@ -449,7 +457,7 @@ Best estimates from the available information:
   heavy-Pi fan peak:                    approximately 1.71 A, 8.55 W
   theoretical heater nominal:           approximately 1.72 A, 8.60 W
   heavy-Pi heater peak:                 approximately 2.20 A, 11.00 W
-  log-weighted mean:                    approximately 0.84 A, 4.20 W
+  log-weighted mean:                    approximately 0.85 A, 4.25 W
   fault case, heavy Pi + both loads:    approximately 2.62 A, 13.10 W
 
 At the highest intended heavy-Pi heater state, approximately 0.92 A/4.60 W is used by
@@ -465,3 +473,106 @@ headroom.
 The log and repeated throttled=0x0 results support that the fan test was stable. They do
 not directly validate heater power or provide measured A/W figures. Electrical
 instrumentation remains required for final measured results.
+
+13. Implementation-derived power model
+--------------------------------------
+This section ties the electrical figures above to the behaviour of the code (embedded/,
+CoopConfig defaults). All power values are the calculated estimates of sections 2-5.
+
+13.1 What the software allows
+
+  Climate states (mutually exclusive, enforced for automatic and manual control):
+    OFF/OFF  -> 4.10 W   (service nominal, 0.82 A)
+    FAN      -> 6.15 W   (+2.05 W over OFF/OFF, 1.23 A)
+    HEATER   -> 8.60 W   (+4.50 W over OFF/OFF, 1.72 A)
+  Heater + fan together cannot be commanded: command() and the automatic logic switch the
+  other device off first, and a channel never starts while the other is ON. The "fault
+  state" of section 4.4 therefore needs a wiring/relay fault, not a software path.
+  The LED (automatic below 3 lux, or MQTT) adds at most ~0.005-0.010 A (<= 0.05 W) and
+  is already included in the 0.02 A breadboard base; it does not change the states above.
+
+13.2 Duty cycle is driven by temperature, not by a fixed schedule
+
+  Heater runs while temperature < 24.0 C, fan while temperature > 25.0 C, in windows of
+  climate_run_time_s (5 s) that are re-armed without toggling while the need persists.
+  Consequently:
+
+    * the long-run mean power is 4.10 W + 2.05 W * fan_duty + 4.50 W * heater_duty,
+      with fan_duty + heater_duty <= 100%;
+    * the observed log (fan_duty = 7.14%, heater 0%) gives 4.25 W, as in section 7;
+    * changing climate_run_time_s over MQTT changes the number of relay switchings, not
+      the energy, as long as the need persists;
+    * the heater has no software time limit while the temperature stays below 24 C.
+
+  Bounding cases (24 h, 30 days), with the Pi at the nominal 0.80 A:
+
+    Case                         Power     Current   Energy/day   Energy/30 days
+    ---------------------------  --------  --------  -----------  --------------
+    Idle (no actuator)           4.10 W    0.82 A    98.4 Wh      2.95 kWh
+    Observed (7.14% fan)         4.25 W    0.85 A    101.9 Wh     3.06 kWh
+    Fan continuously             6.15 W    1.23 A    147.6 Wh     4.43 kWh
+    Heater continuously          8.60 W    1.72 A    206.4 Wh     6.19 kWh
+
+  With a heavily loaded Pi (1.28 A) add 2.40 W (0.48 A) to the power/current columns,
+  e.g. heater continuously 11.00 W / 2.20 A (section 5.2).
+
+13.3 Energy and starts per actuator event (above the 4.10 W base)
+
+    Event                                   Duration     Added energy
+    --------------------------------------  -----------  ----------------------
+    Fan, shortest automatic cycle           5 s          10.3 Ws = 0.0028 Wh
+    Fan, logged cycle (mean 11.5 s)         11.5 s       23.6 Ws = 0.0066 Wh
+    Heater, shortest automatic cycle        5 s          22.5 Ws = 0.0063 Wh
+    Fan, manual ON (default override)       300 s        615 Ws  = 0.171 Wh
+    Heater, manual ON (default override)    300 s        1350 Ws = 0.375 Wh
+    Fan, 22 cycles in the logged hour       253 s        0.144 Wh (of 4.18 Wh total)
+
+  Automatic cycles are multiples of ~5 s plus sampling granularity (sensor request every
+  2 s), which is why the logged fan cycles were 11-12 s. The fastest possible repetition
+  is a start every ~6 s (5 s window + the next evaluation), i.e. at most ~600 relay
+  starts/hour per channel; the logged pattern was 22.35 fan starts/hour. Fan startup
+  inrush (not measurable from the log) occurs at each start.
+
+  A manual ON overrides the temperature for its whole duration: a heater ON:<seconds>
+  command of N seconds adds 4.50 W * N, and repeated commands can hold the heater on
+  indefinitely. At expiry automatic rules resume (the heater stops at its next deadline
+  unless the temperature is still below 24 C).
+
+13.4 What changes the Pi-side load (0.54-1.28 A, not a fixed allocation)
+
+  Periodic work in the implementation (default schedule): a 1 Hz loop; a DHT11 bit-bang
+  read every 2 s; a BH1750 I2C read every 5 s; a /proc and /sys metrics snapshot every
+  5 s (11-12 values); roughly 3.7 MQTT QoS 1 publishes per second (three actuator states
+  every loop plus temperature and lux); SQLite batch write, rename and an HTTP POST
+  (libcurl, 10 s timeout) every 10 s, run in a background thread; systemd watchdog
+  notification every loop. Network radio activity (MQTT and upload retries to a remote
+  server) and the database rows (~6.8 rows/s, ~70 per batch) are small compared with the
+  Pi's baseline draw. The 0.80 A "service nominal" figure remains an assumption until
+  measured; CPU_PROCESSING_ESTIMATION.txt covers the compute side. The database also
+  records cpu_usage_percent, cpu_temp_c and cpu_freq_mhz, which should be correlated
+  with the measured current.
+
+13.5 Computing energy from the SmartCoop database
+
+  The edge logs heater_on, fan_on and led_on (1/0) every loop and *_switched rows at every
+  transition, with recorded_at_ms. On the server (table "test"):
+
+    -- approximate actuator ON seconds (one row per ~1 s loop)
+    SELECT name, COUNT(*) AS on_seconds
+    FROM test WHERE name IN ('heater_on','fan_on') AND value = 1
+    GROUP BY name;
+
+    energy above base (Wh) = (fan_on_seconds * 2.05 + heater_on_seconds * 4.50) / 3600
+
+  Add 4.10 W * elapsed hours for the total. Exact on-times follow from consecutive
+  *_switched = 1 and = 0 timestamps. This gives an estimated, not measured, energy; the
+  inline-meter plan in section 11 provides the measured reference.
+
+13.6 Measured-data capture additions
+
+  When running the section 11 test cases, also keep the SmartCoop database/MQTT output
+  for the same period (heater_on, fan_on, led_on, *_switched, temperature_c, lux,
+  cpu_usage_percent, cpu_temp_c, cpu_freq_mhz, mem_used_percent) so that each measured
+  current step can be matched to an actuator transition, and record the settings in
+  force (config_* rows; any change made through smartcoop/config/set is not stored).
+
