@@ -27,10 +27,10 @@ constexpr std::chrono::seconds LIGHT_INTERVAL{DEFAULT_CONFIG.lightInterval};
 constexpr std::chrono::seconds METRICS_INTERVAL{DEFAULT_CONFIG.metricsInterval};
 constexpr std::chrono::seconds UPLOAD_INTERVAL{DEFAULT_CONFIG.uploadInterval};
 constexpr const char* DATABASE_PATH = "smartcoop_database.db";
-constexpr const char* HTTP_UPLOAD_URL = "http://100.100.13.120:8000/upload";
+constexpr const char* HTTP_UPLOAD_URL = "http://100.95.194.16:8000/upload";
 
 // MQTT contract shared with server/server.py.
-constexpr const char* MQTT_URI = "tcp://100.100.13.120:1883";
+constexpr const char* MQTT_URI = "tcp://100.95.194.16:1883";
 constexpr const char* MQTT_CLIENT_ID = "smartcoop-embedded";
 const MqttGateway::Topics MQTT_TOPICS{"sensors/temp", "sensors/lux",
                                       "actuators/heater",
