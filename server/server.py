@@ -42,7 +42,7 @@ def init_telemetry_db() -> None:
                 recorded_at_ms INTEGER NOT NULL,
                 batch_id TEXT NOT NULL,
                 received_at_ms INTEGER NOT NULL,
-                UNIQUE (device_id, metric, recorded_at_ms, batch_id)
+                UNIQUE (device_id, metric, recorded_at_ms)
             );
             """
         )
