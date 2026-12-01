@@ -1,0 +1,745 @@
+[
+    {
+        "id": "smartcoop-tab",
+        "type": "tab",
+        "label": "SmartCoop Control",
+        "disabled": false,
+        "info": "SmartCoop MQTT telemetry, manual actuator overrides, and threshold configuration"
+    },
+    {
+        "id": "smartcoop-broker",
+        "type": "mqtt-broker",
+        "name": "SmartCoop Mosquitto",
+        "broker": "127.0.0.1",
+        "port": "1883",
+        "clientid": "nodered-smartcoop",
+        "autoConnect": true,
+        "usetls": false,
+        "protocolVersion": "4",
+        "keepalive": "60",
+        "cleansession": true,
+        "autoUnsubscribe": true,
+        "birthTopic": "",
+        "birthQos": "0",
+        "birthRetain": "false",
+        "birthPayload": "",
+        "birthMsg": {},
+        "closeTopic": "",
+        "closeQos": "0",
+        "closeRetain": "false",
+        "closePayload": "",
+        "closeMsg": {},
+        "willTopic": "",
+        "willQos": "0",
+        "willRetain": "false",
+        "willPayload": "",
+        "willMsg": {},
+        "userProps": "",
+        "sessionExpiry": ""
+    },
+    {
+        "id": "fc3a7f053545e46e",
+        "type": "ui_tab",
+        "name": "SmartCoop Live",
+        "icon": "dashboard",
+        "disabled": false,
+        "hidden": false
+    },
+    {
+        "id": "7f4e261270aac4bd",
+        "type": "ui_base",
+        "theme": {
+            "name": "theme-light",
+            "lightTheme": {
+                "default": "#0094CE",
+                "baseColor": "#0094CE",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen-Sans,Ubuntu,Cantarell,Helvetica Neue,sans-serif",
+                "edited": false
+            },
+            "darkTheme": {
+                "default": "#097479",
+                "baseColor": "#097479",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen-Sans,Ubuntu,Cantarell,Helvetica Neue,sans-serif",
+                "edited": false
+            },
+            "customTheme": {
+                "name": "Untitled Theme 1",
+                "default": "#4B7930",
+                "baseColor": "#4B7930",
+                "baseFont": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen-Sans,Ubuntu,Cantarell,Helvetica Neue,sans-serif"
+            },
+            "themeState": {
+                "base-color": {
+                    "default": "#0094CE",
+                    "value": "#0094CE",
+                    "edited": false
+                },
+                "page-titlebar-backgroundColor": {
+                    "value": "#0094CE",
+                    "edited": false
+                },
+                "page-backgroundColor": {
+                    "value": "#fafafa",
+                    "edited": false
+                },
+                "page-sidebar-backgroundColor": {
+                    "value": "#ffffff",
+                    "edited": false
+                },
+                "group-textColor": {
+                    "value": "#1bbfff",
+                    "edited": false
+                },
+                "group-borderColor": {
+                    "value": "#ffffff",
+                    "edited": false
+                },
+                "group-backgroundColor": {
+                    "value": "#ffffff",
+                    "edited": false
+                },
+                "widget-textColor": {
+                    "value": "#111111",
+                    "edited": false
+                },
+                "widget-backgroundColor": {
+                    "value": "#0094ce",
+                    "edited": false
+                },
+                "widget-borderColor": {
+                    "value": "#ffffff",
+                    "edited": false
+                },
+                "base-font": {
+                    "value": "-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,Oxygen-Sans,Ubuntu,Cantarell,Helvetica Neue,sans-serif"
+                }
+            },
+            "angularTheme": {
+                "primary": "indigo",
+                "accents": "blue",
+                "warn": "red",
+                "background": "grey",
+                "palette": "light"
+            }
+        },
+        "site": {
+            "name": "Node-RED Dashboard",
+            "hideToolbar": "false",
+            "allowSwipe": "false",
+            "lockMenu": "false",
+            "allowTempTheme": "true",
+            "dateFormat": "DD/MM/YYYY",
+            "sizes": {
+                "sx": 48,
+                "sy": 48,
+                "gx": 6,
+                "gy": 6,
+                "cx": 6,
+                "cy": 6,
+                "px": 0,
+                "py": 0
+            }
+        }
+    },
+    {
+        "id": "9d8bcb9e1e08dba6",
+        "type": "ui_group",
+        "name": "Coop Environment",
+        "tab": "fc3a7f053545e46e",
+        "order": 1,
+        "disp": true,
+        "width": 6,
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "eb903883e79cc7fa",
+        "type": "ui_group",
+        "name": "Actuator Control",
+        "tab": "fc3a7f053545e46e",
+        "order": 2,
+        "disp": true,
+        "width": 6,
+        "collapse": false,
+        "className": ""
+    },
+    {
+        "id": "d2037154d7e15ca1",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "Send Coop Thresholds (JSON)",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "{\"temp_min_c\":23.5,\"temp_max_c\":26,\"lux_led_threshold\":3,\"manual_override_s\":120,\"upload_interval_s\":30}",
+        "payloadType": "json",
+        "x": 270,
+        "y": 1080,
+        "wires": [
+            [
+                "2292373b7f1b0875"
+            ]
+        ]
+    },
+    {
+        "id": "2292373b7f1b0875",
+        "type": "mqtt out",
+        "z": "smartcoop-tab",
+        "name": "Publish Coop Config",
+        "topic": "smartcoop/config",
+        "qos": "1",
+        "retain": "true",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "smartcoop-broker",
+        "x": 580,
+        "y": 1080,
+        "wires": []
+    },
+    {
+        "id": "5b15d0625e4f4912",
+        "type": "mqtt in",
+        "z": "smartcoop-tab",
+        "name": "Verify Active Config",
+        "topic": "smartcoop/config/state",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "smartcoop-broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 260,
+        "y": 1140,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "7e3365b8625f4e12",
+        "type": "mqtt in",
+        "z": "smartcoop-tab",
+        "name": "Temperature (°C)",
+        "topic": "sensors/temp",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "smartcoop-broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 180,
+        "y": 60,
+        "wires": [
+            [
+                "d2dce2e848aa8094",
+                "12379140fd634dcc",
+                "1145d7d088014793"
+            ]
+        ]
+    },
+    {
+        "id": "7a13f1f135023a98",
+        "type": "mqtt in",
+        "z": "smartcoop-tab",
+        "name": "Ambient Light (Lux)",
+        "topic": "sensors/lux",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "smartcoop-broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 170,
+        "y": 140,
+        "wires": [
+            [
+                "d2dce2e848aa8094",
+                "70f9e35dd0ad870b"
+            ]
+        ]
+    },
+    {
+        "id": "adb3d8311d96912f",
+        "type": "mqtt in",
+        "z": "smartcoop-tab",
+        "name": "Confirmed Actuator States",
+        "topic": "actuators/+/state",
+        "qos": "1",
+        "datatype": "auto-detect",
+        "broker": "smartcoop-broker",
+        "nl": false,
+        "rap": true,
+        "rh": 0,
+        "inputs": 0,
+        "x": 190,
+        "y": 280,
+        "wires": [
+            [
+                "d2dce2e848aa8094",
+                "14b42f67b555b9be"
+            ]
+        ]
+    },
+    {
+        "id": "d2dce2e848aa8094",
+        "type": "debug",
+        "z": "smartcoop-tab",
+        "name": "SmartCoop Monitor",
+        "active": true,
+        "tosidebar": true,
+        "console": false,
+        "tostatus": false,
+        "complete": "true",
+        "targetType": "full",
+        "x": 530,
+        "y": 240,
+        "wires": []
+    },
+    {
+        "id": "4099a79a38da82ae",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "Heater ON",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "ON",
+        "payloadType": "str",
+        "x": 220,
+        "y": 420,
+        "wires": [
+            [
+                "9177c4f196e45e02"
+            ]
+        ]
+    },
+    {
+        "id": "dfbadc3366f860c4",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "Heater OFF",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "OFF",
+        "payloadType": "str",
+        "x": 210,
+        "y": 520,
+        "wires": [
+            [
+                "9177c4f196e45e02"
+            ]
+        ]
+    },
+    {
+        "id": "9177c4f196e45e02",
+        "type": "mqtt out",
+        "z": "smartcoop-tab",
+        "name": "Control Heater",
+        "topic": "actuators/heater",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "smartcoop-broker",
+        "x": 560,
+        "y": 460,
+        "wires": []
+    },
+    {
+        "id": "fd996eb99bc04d70",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "Fan (Stepper) ON",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "ON",
+        "payloadType": "str",
+        "x": 210,
+        "y": 640,
+        "wires": [
+            [
+                "d907935848c24d86"
+            ]
+        ]
+    },
+    {
+        "id": "7322da39e4dc945f",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "Fan (Stepper) OFF",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "OFF",
+        "payloadType": "str",
+        "x": 210,
+        "y": 760,
+        "wires": [
+            [
+                "d907935848c24d86"
+            ]
+        ]
+    },
+    {
+        "id": "d907935848c24d86",
+        "type": "mqtt out",
+        "z": "smartcoop-tab",
+        "name": "Control Fan (Stepper)",
+        "topic": "actuators/fan",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "smartcoop-broker",
+        "x": 560,
+        "y": 700,
+        "wires": []
+    },
+    {
+        "id": "315a42be742b77af",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "LED ON",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "ON",
+        "payloadType": "str",
+        "x": 200,
+        "y": 860,
+        "wires": [
+            [
+                "bc928ca7e6e2cdc0"
+            ]
+        ]
+    },
+    {
+        "id": "50448add9347863e",
+        "type": "inject",
+        "z": "smartcoop-tab",
+        "name": "LED OFF",
+        "props": [
+            {
+                "p": "payload"
+            }
+        ],
+        "repeat": "",
+        "crontab": "",
+        "once": false,
+        "onceDelay": 0.1,
+        "topic": "",
+        "payload": "OFF",
+        "payloadType": "str",
+        "x": 200,
+        "y": 1000,
+        "wires": [
+            [
+                "bc928ca7e6e2cdc0"
+            ]
+        ]
+    },
+    {
+        "id": "bc928ca7e6e2cdc0",
+        "type": "mqtt out",
+        "z": "smartcoop-tab",
+        "name": "Control LED",
+        "topic": "actuators/led",
+        "qos": "1",
+        "retain": "false",
+        "respTopic": "",
+        "contentType": "",
+        "userProps": "",
+        "correl": "",
+        "expiry": "",
+        "broker": "smartcoop-broker",
+        "x": 530,
+        "y": 880,
+        "wires": []
+    },
+    {
+        "id": "12379140fd634dcc",
+        "type": "ui_gauge",
+        "z": "smartcoop-tab",
+        "name": "",
+        "group": "9d8bcb9e1e08dba6",
+        "order": 0,
+        "width": 0,
+        "height": 0,
+        "gtype": "gage",
+        "title": "Temperature",
+        "label": "°C",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "45",
+        "colors": [
+            "#00b500",
+            "#e6e600",
+            "#ca3838"
+        ],
+        "seg1": "",
+        "seg2": "",
+        "diff": false,
+        "className": "",
+        "x": 850,
+        "y": 60,
+        "wires": []
+    },
+    {
+        "id": "70f9e35dd0ad870b",
+        "type": "ui_gauge",
+        "z": "smartcoop-tab",
+        "name": "",
+        "group": "9d8bcb9e1e08dba6",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "gtype": "gage",
+        "title": "Ambient Light",
+        "label": "lux",
+        "format": "{{value}}",
+        "min": 0,
+        "max": "1000",
+        "colors": [
+            "#00b500",
+            "#e6e600",
+            "#ca3838"
+        ],
+        "seg1": "",
+        "seg2": "",
+        "diff": false,
+        "className": "",
+        "x": 860,
+        "y": 180,
+        "wires": []
+    },
+    {
+        "id": "1145d7d088014793",
+        "type": "ui_chart",
+        "z": "smartcoop-tab",
+        "name": "",
+        "group": "9d8bcb9e1e08dba6",
+        "order": 2,
+        "width": 0,
+        "height": 0,
+        "label": "Temperature Trend (°C)",
+        "chartType": "line",
+        "legend": "false",
+        "xformat": "HH:mm:ss",
+        "interpolate": "linear",
+        "nodata": "",
+        "dot": false,
+        "ymin": "10",
+        "ymax": "45",
+        "removeOlder": "15",
+        "removeOlderPoints": "",
+        "removeOlderUnit": "60",
+        "cutout": 0,
+        "useOneColor": false,
+        "useUTC": false,
+        "colors": [
+            "#1f77b4",
+            "#aec7e8",
+            "#ff7f0e",
+            "#2ca02c",
+            "#98df8a",
+            "#d62728",
+            "#ff9896",
+            "#9467bd",
+            "#c5b0d5"
+        ],
+        "outputs": 1,
+        "useDifferentColor": false,
+        "className": "",
+        "x": 910,
+        "y": 120,
+        "wires": [
+            []
+        ]
+    },
+    {
+        "id": "a8d09fa2c5eecdd1",
+        "type": "ui_switch",
+        "z": "smartcoop-tab",
+        "name": "",
+        "label": "Fan (Stepper)",
+        "tooltip": "",
+        "group": "eb903883e79cc7fa",
+        "order": 1,
+        "width": 0,
+        "height": 0,
+        "passthru": true,
+        "decouple": "false",
+        "topic": "topic",
+        "topicType": "msg",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 780,
+        "y": 800,
+        "wires": [
+            [
+                "d907935848c24d86"
+            ]
+        ]
+    },
+    {
+        "id": "f2dc3fb79982e3b9",
+        "type": "ui_switch",
+        "z": "smartcoop-tab",
+        "name": "",
+        "label": "LED",
+        "tooltip": "",
+        "group": "eb903883e79cc7fa",
+        "order": 2,
+        "width": 0,
+        "height": 0,
+        "passthru": true,
+        "decouple": "false",
+        "topic": "topic",
+        "topicType": "msg",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 790,
+        "y": 980,
+        "wires": [
+            [
+                "bc928ca7e6e2cdc0"
+            ]
+        ]
+    },
+    {
+        "id": "14b42f67b555b9be",
+        "type": "ui_text",
+        "z": "smartcoop-tab",
+        "group": "eb903883e79cc7fa",
+        "order": 3,
+        "width": 0,
+        "height": 0,
+        "name": "",
+        "label": "Last Actuator State",
+        "format": "{{msg.topic}}: {{msg.payload}}",
+        "layout": "row-spread",
+        "className": "",
+        "style": false,
+        "font": "",
+        "fontSize": 16,
+        "color": "#000000",
+        "x": 1110,
+        "y": 420,
+        "wires": []
+    },
+    {
+        "id": "13ce56b8f69edac2",
+        "type": "ui_switch",
+        "z": "smartcoop-tab",
+        "name": "",
+        "label": "Heater",
+        "tooltip": "",
+        "group": "eb903883e79cc7fa",
+        "order": 0,
+        "width": 0,
+        "height": 0,
+        "passthru": true,
+        "decouple": "false",
+        "topic": "topic",
+        "topicType": "msg",
+        "style": "",
+        "onvalue": "ON",
+        "onvalueType": "str",
+        "onicon": "",
+        "oncolor": "",
+        "offvalue": "OFF",
+        "offvalueType": "str",
+        "officon": "",
+        "offcolor": "",
+        "animate": false,
+        "className": "",
+        "x": 850,
+        "y": 560,
+        "wires": [
+            [
+                "9177c4f196e45e02"
+            ]
+        ]
+    },
+    {
+        "id": "291d71f023b0ed41",
+        "type": "global-config",
+        "env": [],
+        "modules": {
+            "node-red-dashboard": "3.6.6"
+        }
+    }
+]

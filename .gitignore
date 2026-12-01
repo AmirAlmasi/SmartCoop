@@ -74,3 +74,8 @@ received_dbs/
 *.db
 .env
 .venv/
+server/telemetry.db*
+server/incoming/
+server/archive/
+server/received_dbs/
+server/.venv/
