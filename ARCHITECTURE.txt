@@ -652,7 +652,7 @@ contact is outside software control.
 
 12. systemd deployment and watchdog
 -----------------------------------
-systemd/smart-coop.service (installed to lib/systemd/system by "make install"):
+systemd/smart-coop.service (installed to /usr/local/lib/systemd/system by "make install"):
 
   Type=notify, NotifyAccess=main
   ExecStart=/usr/local/bin/smart_coop

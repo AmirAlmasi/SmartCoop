@@ -10,14 +10,14 @@ A C++20 embedded control and telemetry application designed for the Raspberry Pi
 Features \& Hardware Setup
 ---
 
-SmartCoop interacts with hardware through the lgpio C API. Default pin assignments and thresholds (configured in app/src/factory.cpp) are:
+SmartCoop interacts with hardware through the lgpio C API. Default pin assignments and thresholds (configured in embedded/src/factory.cpp and embedded/header/coop_config.hpp) are:
 
 |Component|GPIO Pin|Configuration / Behavior|
 |-|-|-|
 |**DHT11 Sensor**|GPIO 4|Reads temperature; hardware polled at most every 2 s (caches up to 10 s).|
 |**Fan Relay (IN1)**|GPIO 18|Active high; triggered when temperature > 25.0 C.|
 |**Heater Relay (IN2)**|GPIO 23|Active high; triggered when temperature < 24.0 C.|
-|**Status LED**|GPIO 17|Toggles every 1 s during normal operation; turns off on exit.|
+|**Status LED**|GPIO 17|ON automatically when lux < 3 (BH1750), or via MQTT override; always OFF on exit.|
 
 
 
@@ -33,7 +33,7 @@ Install the required system libraries on your Raspberry Pi via apt:
 
 bash
 sudo apt update
-sudo apt install -y cmake build-essential libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev
+sudo apt install -y cmake build-essential libsqlitecpp-dev liblgpio-dev libgtest-dev libgmock-dev libpaho-mqttpp-dev libpaho-mqtt-dev libssl-dev libcurl4-openssl-dev
 
 
 \-------------------------------------------------------------
@@ -63,7 +63,7 @@ This generates the main application binary, the test suite, and standalone hardw
 * **Run the main application** (requires `GPIO 17`, `4`, `18`, and `23` to be free):
 
 bash
-  ./app/smart\_coop
+  ./embedded/smart\_coop
 
 
 * **Run the unit test suite** (takes \~5 seconds due to SQLite busy-timeout testing):
@@ -78,8 +78,8 @@ bash
 
 ```text
 SmartCoop/
-├── CMakeLists.txt           # Top-level build configuration (adds app/ and unit\_test/)
-├── app/
+├── CMakeLists.txt           # Top-level build configuration (adds embedded/ and unit\_test/)
+├── embedded/
 │   ├── header/              # Class headers \& interfaces (i\_\*.hpp)
 │   └── src/                 # Production C++20 source files
 │       ├── main.cpp         # Entry point: Factory::createSmartCoop()->run()
@@ -200,8 +200,7 @@ Build, install, and enable the service on the Raspberry Pi:
 
 ```bash
 cd ~/SmartCoop
-git switch amir/systemd_watchdog
-git pull --ff-only origin amir/systemd_watchdog
+git pull --ff-only origin main
 cmake -S . -B build
 cmake --build build -j2
 cd build
@@ -220,7 +219,7 @@ journalctl -u smart-coop.service -f
 
 If a manually started `smart_coop` process is already using the GPIO pins, stop it before starting the systemd service. The service should be the only process that owns the production GPIO pins.
 
-The unit file is `systemd/smart-coop.service`; its main reliability settings are `Type=notify`, `WatchdogSec=15s`, `Restart=on-failure`, and `RestartSec=5s`.
+The unit file is `systemd/smart-coop.service`; main settings: `Type=notify`, `NotifyAccess=main`, `WatchdogSec=15s` (a stalled loop is aborted and restarted), `Restart=on-failure`, `RestartSec=5s`, `TimeoutStopSec=30s` (shutdown switches the relays/LED off and uploads the last database batch), `After=network-online.target`. See ARCHITECTURE.txt section 12. Under systemd the database is written to `/var/lib/smartcoop`. A loop stalled over 15 s by blocking MQTT/network calls triggers a restart.
 
 
 ### Managing the Service
