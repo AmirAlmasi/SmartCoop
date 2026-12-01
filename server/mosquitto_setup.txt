@@ -1,0 +1,16 @@
+﻿# Eclipse Mosquitto MQTT Broker Setup (Windows)
+
+1. Install Eclipse Mosquitto:
+   winget install --id EclipseFoundation.Mosquitto --force
+
+2. Configure C:\Program Files\mosquitto\mosquitto.conf:
+   listener 1883 0.0.0.0
+   allow_anonymous true
+
+3. Allow TCP port 1883 in Windows Firewall:
+   New-NetFirewallRule -DisplayName "Mosquitto MQTT 1883 Tailscale" -Direction Inbound -LocalPort 1883 -Protocol TCP -Action Allow -Profile Any
+
+4. Start and verify the Mosquitto Windows service:
+   Start-Service mosquitto
+   Get-Service mosquitto
+   netstat -ano | findstr :1883
